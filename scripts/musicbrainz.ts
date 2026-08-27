@@ -38,7 +38,7 @@ let cacheReady: Promise<void> | null = null;
 /** Serialises all outbound requests; each link in the chain waits out the interval. */
 let requestChain: Promise<unknown> = Promise.resolve();
 
-let stats = { cacheHits: 0, networkCalls: 0, retries: 0, cacheMisses: 0 };
+const stats = { cacheHits: 0, networkCalls: 0, retries: 0, cacheMisses: 0 };
 
 /**
  * Cache-only mode.

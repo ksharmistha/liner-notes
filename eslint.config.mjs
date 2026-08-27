@@ -4,9 +4,20 @@ import { FlatCompat } from "@eslint/eslintrc";
 
 const compat = new FlatCompat({ baseDirectory: dirname(fileURLToPath(import.meta.url)) });
 
-export default [
+const config = [
+  {
+    // Build output, dependencies, the MusicBrainz response cache, and
+    // `next-env.d.ts` — which Next regenerates on every build and which is
+    // gitignored, so lint findings in it can never be acted on.
+    ignores: [
+      ".next/**",
+      "node_modules/**",
+      "data/.cache/**",
+      "next-env.d.ts",
+      "tsconfig.tsbuildinfo",
+    ],
+  },
   ...compat.extends("next/core-web-vitals", "next/typescript"),
-  { ignores: [".next/**", "node_modules/**", "data/.cache/**"] },
   {
     rules: {
       // The service layer casts driver rows into the app's own types; the
@@ -15,3 +26,5 @@ export default [
     },
   },
 ];
+
+export default config;
