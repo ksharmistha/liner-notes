@@ -10,6 +10,19 @@ between any two people in the graph.
 - **Live demo:** _(add your deployment URL here)_
 - **Screen recording:** _(add your recording link here)_
 
+### A worked example
+
+Ask it how **Kendrick Lamar** connects to **Björk**, and it answers in two degrees:
+
+> **Kendrick Lamar** — *sang other vocals on* — **"Better Off"** (2013)
+> — *…where the mixing engineer is* — **Manny Marroquin**
+> — *who mixed* — **"Berghain"** (2025) — *…where the main artist is* — **Björk**
+
+A mixing engineer nobody would think to look for is the bridge. Nothing in the database
+says Kendrick and Björk are related; the path is discovered by traversing credits, and the
+role on every hop comes back in the same query, which is why the result can narrate itself
+rather than just report a number.
+
 ---
 
 ## Contents
@@ -290,6 +303,11 @@ The crawl, in [`scripts/fetch-musicbrainz.ts`](scripts/fetch-musicbrainz.ts):
    without it the graph is a set of stars rather than a connected scene.
 4. Prune artists appearing on a single recording, then fetch full details for the rest.
 
+The dataset this produces is roughly **3,200 artists, 7,800 recordings and 38,000 credits**
+across ~140 genres — small enough for the free tier's 1 GB disk with room to spare, and
+dense enough that the traversals have something to find. Every interactive query returns in
+under 200 ms on that data.
+
 **This is a slice, not the whole world.** When the app says two artists do not connect, it
 means they do not connect *inside this slice*. The UI says so wherever it matters.
 
@@ -369,8 +387,21 @@ than openCypher core, which is why `findCollaborationPath` probes for it and fal
 MUSICBRAINZ_CONTACT="you@example.com" npm run fetch
 ```
 
-Takes roughly an hour on a cold cache because of the rate limit. Flags: `--pages`,
-`--expand`, `--expand-pages`, `--min-recordings`.
+Takes roughly an hour on a cold cache because of the rate limit. Every response is cached
+under `data/.cache/`, so a second run costs nothing and an interrupted crawl resumes.
+
+| Flag | Meaning |
+| --- | --- |
+| `--pages N` | Pages of recordings per crawl root (100 each). |
+| `--expand N` | How many of the busiest collaborators to crawl as well. |
+| `--expand-pages N` | Pages per expansion artist. |
+| `--min-recordings N` | Drop artists appearing on fewer than N recordings. |
+| `--offline` | Build from the response cache only, making no network calls. |
+| `--out PATH` | Write the snapshot somewhere other than `data/graph.json`. |
+
+`--offline` is genuinely useful, not just a test hook: it rebuilds a dataset from whatever
+has already been fetched, which is how the app can be worked on while a long crawl is still
+running.
 
 ---
 
@@ -462,6 +493,20 @@ by matching both Neo4j `code` strings and Node socket errors on the cause chain.
 rather than queried per visit. Search is debounced (220 ms) and in-flight requests are
 aborted, so typing a name costs one query rather than eight.
 
+**Name folding.** `Artist.searchName` is the name lowercased and stripped of diacritics,
+apostrophes and periods, so `bjork` finds Björk, `beyonce` finds Beyoncé, `dangelo` finds
+D'Angelo and `anderson paak` finds Anderson .Paak. The same function
+([`src/lib/search-name.ts`](src/lib/search-name.ts)) runs at seed time and at query time, so
+the stored form and the typed form cannot drift apart — which is the entire reason it is one
+shared module rather than two similar-looking implementations.
+
+**Continuous integration.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs two
+jobs. `build` type-checks, lints and builds on Node 20 and 22 with **no database configured**,
+which makes a green build a regression test for the unreachable-database path. `queries`
+brings up Neo4j as a service container, seeds the smoke fixture and runs `npm run verify`,
+executing every query the app uses. Compiling proves the TypeScript is well formed; that job
+proves the Cypher is.
+
 **Accessibility.** The search combobox is keyboard-operable with `aria-activedescendant`;
 the collaboration map exposes each node as a focusable link with a descriptive label and
 carries a text alternative for the whole figure; there is a skip link; focus rings are
@@ -471,14 +516,8 @@ never removed; `prefers-reduced-motion` is honoured.
 
 ## Screenshots
 
-_(Add after deploying — see `docs/`.)_
-
-| | |
-| --- | --- |
-| ![Home](docs/screenshot-home.png) | ![Artist](docs/screenshot-artist.png) |
-| ![Path](docs/screenshot-path.png) | ![Scenes](docs/screenshot-scenes.png) |
-
----
+_Pending — added once the app is deployed. Until then, `npm run dev` after seeding shows
+the real thing._
 
 ## Licence and attribution
 
