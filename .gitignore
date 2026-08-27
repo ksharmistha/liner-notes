@@ -1,0 +1,23 @@
+node_modules
+.next
+out
+build
+.DS_Store
+*.pem
+
+# Secrets — CognoDB credentials must never be committed.
+.env
+.env.local
+.env*.local
+
+npm-debug.log*
+yarn-error.log*
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# MusicBrainz response cache — regenerable, and large.
+data/.cache/
+
+# Editor/agent tooling.
+.claude/

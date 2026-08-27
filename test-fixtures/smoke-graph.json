@@ -1,0 +1,54 @@
+{
+  "meta": {
+    "source": "hand-written fixture",
+    "license": "n/a",
+    "generatedAtNote": "Tiny graph used to smoke-test the seed script, the queries and the UI without waiting on a full crawl.",
+    "seedArtistCount": 3,
+    "counts": {}
+  },
+  "artists": [
+    { "mbid": "a-1", "name": "Nadia Okonkwo", "sortName": "Okonkwo, Nadia", "type": "Person", "country": "NG", "area": "Lagos", "disambiguation": "vocalist", "beginYear": 1990, "endYear": null, "isSeed": true },
+    { "mbid": "a-2", "name": "Teo Salas", "sortName": "Salas, Teo", "type": "Person", "country": "CL", "area": "Santiago", "disambiguation": "producer", "beginYear": 1985, "endYear": null, "isSeed": true },
+    { "mbid": "a-3", "name": "Junia Vance", "sortName": "Vance, Junia", "type": "Person", "country": "US", "area": "Detroit", "disambiguation": null, "beginYear": 1994, "endYear": null, "isSeed": true },
+    { "mbid": "a-4", "name": "Half Light Quartet", "sortName": "Half Light Quartet", "type": "Group", "country": "GB", "area": "London", "disambiguation": null, "beginYear": 2011, "endYear": null, "isSeed": false },
+    { "mbid": "a-5", "name": "Rem Adeyemi", "sortName": "Adeyemi, Rem", "type": "Person", "country": "NG", "area": "Lagos", "disambiguation": "engineer", "beginYear": 1988, "endYear": null, "isSeed": false },
+    { "mbid": "a-6", "name": "Corinne Ashby", "sortName": "Ashby, Corinne", "type": "Person", "country": "GB", "area": "Bristol", "disambiguation": null, "beginYear": 1979, "endYear": null, "isSeed": false }
+  ],
+  "recordings": [
+    { "mbid": "r-1", "title": "Long Way Down", "year": 2016, "lengthSec": 244 },
+    { "mbid": "r-2", "title": "Nightbus", "year": 2018, "lengthSec": 197 },
+    { "mbid": "r-3", "title": "Salt Air", "year": 2020, "lengthSec": 311 },
+    { "mbid": "r-4", "title": "Quiet Part", "year": 2022, "lengthSec": 265 }
+  ],
+  "genres": [
+    { "name": "afrobeats" }, { "name": "neo soul" }, { "name": "electronic" },
+    { "name": "jazz" }, { "name": "trip hop" }
+  ],
+  "credits": [
+    { "artist": "a-1", "recording": "r-1", "type": "PERFORMED_ON", "role": "main artist", "detail": null, "billing": "main" },
+    { "artist": "a-2", "recording": "r-1", "type": "PRODUCED", "role": "producer", "detail": null, "billing": null },
+    { "artist": "a-5", "recording": "r-1", "type": "ENGINEERED", "role": "mixing engineer", "detail": null, "billing": null },
+
+    { "artist": "a-2", "recording": "r-2", "type": "PRODUCED", "role": "producer", "detail": null, "billing": null },
+    { "artist": "a-3", "recording": "r-2", "type": "PERFORMED_ON", "role": "main artist", "detail": null, "billing": "main" },
+    { "artist": "a-4", "recording": "r-2", "type": "PERFORMED_ON", "role": "instrument", "detail": "double bass", "billing": null },
+
+    { "artist": "a-3", "recording": "r-3", "type": "PERFORMED_ON", "role": "main artist", "detail": null, "billing": "main" },
+    { "artist": "a-6", "recording": "r-3", "type": "PERFORMED_ON", "role": "vocals", "detail": "background vocals", "billing": null },
+
+    { "artist": "a-4", "recording": "r-4", "type": "PERFORMED_ON", "role": "main artist", "detail": null, "billing": "main" },
+    { "artist": "a-5", "recording": "r-4", "type": "ENGINEERED", "role": "recording engineer", "detail": null, "billing": null }
+  ],
+  "memberOf": [
+    { "member": "a-6", "group": "a-4", "beginYear": 2011, "endYear": null }
+  ],
+  "taggedAs": [
+    { "artist": "a-1", "genre": "afrobeats", "count": 9 },
+    { "artist": "a-1", "genre": "neo soul", "count": 4 },
+    { "artist": "a-2", "genre": "electronic", "count": 7 },
+    { "artist": "a-3", "genre": "neo soul", "count": 5 },
+    { "artist": "a-4", "genre": "jazz", "count": 8 },
+    { "artist": "a-6", "genre": "trip hop", "count": 6 },
+    { "artist": "a-5", "genre": "afrobeats", "count": 2 }
+  ]
+}

@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-ink text-paper font-sans antialiased;
+    /* A faint vertical wash keeps a full-bleed dark page from reading flat. */
+    background-image: radial-gradient(
+      110% 70% at 50% -10%,
+      rgba(227, 168, 87, 0.07) 0%,
+      transparent 60%
+    );
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    @apply bg-amber/25 text-paper;
+  }
+
+  /* Every interactive element gets the same visible focus ring — the app is
+     fully keyboard-navigable, including the search suggestions. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-amber/70 ring-offset-2 ring-offset-ink;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-ink-line bg-ink-raised/70 backdrop-blur-sm;
+  }
+
+  .label {
+    @apply font-mono text-[0.65rem] uppercase tracking-[0.18em] text-paper-faint;
+  }
+
+  .link-quiet {
+    @apply underline decoration-ink-line underline-offset-4 transition-colors hover:decoration-amber;
+  }
+
+  /* Loading placeholder. Shaped like the content it stands in for, so the
+     layout does not jump when the real thing arrives. */
+  .skeleton {
+    @apply relative overflow-hidden rounded bg-ink-hover;
+  }
+
+  .skeleton::after {
+    @apply absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/[0.04] to-transparent;
+    content: "";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
