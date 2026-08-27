@@ -30,6 +30,7 @@ import {
   getArtist,
   getStats,
   searchArtist,
+  setOffline,
   type MbArtist,
   type MbRecording,
   type MbRelation,
@@ -56,6 +57,13 @@ const PAGES_PER_SEED = intFlag("pages", 4);
 const EXPAND_COUNT = intFlag("expand", 120);
 const PAGES_PER_EXPANSION = intFlag("expand-pages", 1);
 const MIN_RECORDINGS = intFlag("min-recordings", 2);
+/** `--offline` builds from the response cache only, making no network calls. */
+const OFFLINE = process.argv.includes("--offline");
+/** `--out <path>` overrides the snapshot destination. */
+const OUT_PATH = (() => {
+  const index = process.argv.indexOf("--out");
+  return index === -1 ? "data/graph.json" : (process.argv[index + 1] ?? "data/graph.json");
+})();
 const MAX_TAGS_PER_ARTIST = 6;
 /** Tags below this vote count are noise (misspellings, one-off jokes). */
 const MIN_TAG_VOTES = 2;
@@ -285,7 +293,11 @@ async function resolveSeeds(): Promise<Array<{ name: string; mbid: string }>> {
 // --- assembly ---
 
 async function main(): Promise<void> {
-  console.log("Liner Notes — building data/graph.json from MusicBrainz\n");
+  setOffline(OFFLINE);
+  console.log(`Liner Notes — building ${OUT_PATH} from MusicBrainz\n`);
+  if (OFFLINE) {
+    console.log("  offline: using the response cache only, no network calls\n");
+  }
   console.log(
     `  pages/seed=${PAGES_PER_SEED}  expand=${EXPAND_COUNT}  pages/expansion=${PAGES_PER_EXPANSION}  min-recordings=${MIN_RECORDINGS}\n`,
   );
@@ -461,13 +473,17 @@ async function main(): Promise<void> {
     taggedAs,
   };
 
-  const outputPath = path.join(process.cwd(), "data", "graph.json");
+  const outputPath = path.resolve(process.cwd(), OUT_PATH);
   await writeFile(outputPath, `${JSON.stringify(snapshot, null, 1)}\n`, "utf8");
 
-  const { cacheHits, networkCalls, retries } = getStats();
+  const { cacheHits, networkCalls, retries, cacheMisses } = getStats();
   console.log(`     wrote ${path.relative(process.cwd(), outputPath)}`);
   console.log(`\nCounts: ${JSON.stringify(snapshot.meta.counts, null, 2)}`);
-  console.log(`\nRequests: ${networkCalls} network, ${cacheHits} from cache, ${retries} retried.`);
+  console.log(
+    `\nRequests: ${networkCalls} network, ${cacheHits} from cache, ${retries} retried` +
+      (cacheMisses > 0 ? `, ${cacheMisses} skipped (offline)` : "") +
+      ".",
+  );
 }
 
 main().catch((err) => {

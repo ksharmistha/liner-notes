@@ -28,12 +28,14 @@ export function SectionHeading({
   action?: ReactNode;
 }) {
   return (
-    <div className="mb-4 flex items-start justify-between gap-4">
+    // Stacks below the heading on narrow screens; a side-by-side action would
+    // otherwise squeeze the hint into a two-word-per-line column.
+    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
       <div>
         <h2 className="font-display text-xl leading-tight">{title}</h2>
         {hint ? <p className="mt-1 max-w-prose text-sm text-paper-muted">{hint}</p> : null}
       </div>
-      {action}
+      {action ? <div className="shrink-0">{action}</div> : null}
     </div>
   );
 }
@@ -48,9 +50,11 @@ export function Tag({ children }: { children: ReactNode }) {
 
 export function Stat({ value, label }: { value: ReactNode; label: string }) {
   return (
-    <div>
-      <div className="font-display text-3xl leading-none text-paper">{value}</div>
-      <div className="label mt-1.5">{label}</div>
+    <div className="min-w-0">
+      <div className="font-display text-2xl leading-none text-paper sm:text-3xl">{value}</div>
+      {/* The label's wide letter-spacing is what makes long words collide in a
+          tight column, so it relaxes and is allowed to wrap on small screens. */}
+      <div className="label mt-1.5 tracking-[0.08em] sm:tracking-[0.18em]">{label}</div>
     </div>
   );
 }

@@ -21,3 +21,6 @@ data/.cache/
 
 # Editor/agent tooling.
 .claude/
+
+# Preview snapshot built from a partial crawl; data/graph.json is the real one.
+data/graph.preview.json

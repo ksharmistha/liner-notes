@@ -30,7 +30,21 @@ let cacheReady: Promise<void> | null = null;
 /** Serialises all outbound requests; each link in the chain waits out the interval. */
 let requestChain: Promise<unknown> = Promise.resolve();
 
-let stats = { cacheHits: 0, networkCalls: 0, retries: 0 };
+let stats = { cacheHits: 0, networkCalls: 0, retries: 0, cacheMisses: 0 };
+
+/**
+ * Cache-only mode.
+ *
+ * With this on, a cache miss resolves to `null` instead of going to the
+ * network. It exists so a dataset can be rebuilt from whatever has already
+ * been fetched — useful while a long crawl is still running, and useful for
+ * reproducing a build with no network at all.
+ */
+let offline = false;
+
+export function setOffline(value: boolean): void {
+  offline = value;
+}
 
 export function getStats() {
   return { ...stats };
@@ -68,6 +82,11 @@ export async function request<T>(pathname: string, query: Record<string, string>
     return JSON.parse(cached) as T;
   } catch {
     // Cache miss is the normal path on a first run.
+  }
+
+  if (offline) {
+    stats.cacheMisses += 1;
+    return null;
   }
 
   const result = requestChain.then(async () => {

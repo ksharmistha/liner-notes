@@ -26,6 +26,7 @@ import {
 } from "@/cypher/queries";
 import { asInt, readOne, readQuery } from "./db";
 import { AppError } from "./errors";
+import { toSearchName } from "./search-name";
 import type {
   Artist,
   ArtistProfile,
@@ -47,7 +48,7 @@ import type {
 // ---------------------------------------------------------------------------
 
 export async function searchArtists(term: string, limit = 12): Promise<Artist[]> {
-  const normalised = term.trim().toLowerCase();
+  const normalised = toSearchName(term);
   if (normalised.length < 2) return [];
   return readQuery(
     SEARCH_ARTISTS,

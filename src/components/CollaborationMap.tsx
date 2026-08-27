@@ -82,27 +82,43 @@ export function CollaborationMap({ data }: { data: Neighbourhood }) {
           .distance((link) => 150 - Math.min(70, link.weight * 9))
           .strength((link) => Math.min(1, 0.16 + link.weight * 0.04)),
       )
-      .force("charge", forceManyBody<Node>().strength((node) => (node.isRoot ? -900 : -260)))
-      .force("collide", forceCollide<Node>().radius((node) => radiusFor(node) + 14))
+      .force("charge", forceManyBody<Node>().strength((node) => (node.isRoot ? -1400 : -420)))
+      .force("collide", forceCollide<Node>().radius((node) => radiusFor(node) + 20))
       .force("center", forceCenter(0, 0))
       .stop();
 
     simulation.tick(TICKS);
 
-    // Pin the centre and scale the cloud to fill the frame regardless of how
-    // spread out this particular artist's network happens to be.
-    const padding = 46;
-    const xs = nodes.map((node) => node.x ?? 0);
-    const ys = nodes.map((node) => node.y ?? 0);
-    const spanX = Math.max(1, Math.max(...xs) - Math.min(...xs));
-    const spanY = Math.max(1, Math.max(...ys) - Math.min(...ys));
-    const scale = Math.min((VIEW_W - padding * 2) / spanX, (VIEW_H - padding * 2) / spanY, 1.6);
-    const midX = (Math.max(...xs) + Math.min(...xs)) / 2;
-    const midY = (Math.max(...ys) + Math.min(...ys)) / 2;
+    // Scale the cloud to fill the frame.
+    //
+    // Scaling by the full bounding box is the obvious approach and it looks
+    // bad: one loosely-attached collaborator drifts far from the cluster, the
+    // box stretches to reach them, and everyone else is squeezed into an
+    // unreadable knot in the middle. So the scale is set by the 88th
+    // percentile of distance-from-centre — the bulk of the network fills the
+    // frame — and the handful of outliers past that are clamped to the edge
+    // rather than being allowed to dictate the zoom.
+    const padding = 52;
+    const centreX = nodes.reduce((sum, node) => sum + (node.x ?? 0), 0) / nodes.length;
+    const centreY = nodes.reduce((sum, node) => sum + (node.y ?? 0), 0) / nodes.length;
 
     for (const node of nodes) {
-      node.x = ((node.x ?? 0) - midX) * scale;
-      node.y = ((node.y ?? 0) - midY) * scale;
+      node.x = (node.x ?? 0) - centreX;
+      node.y = (node.y ?? 0) - centreY;
+    }
+
+    const sortedX = nodes.map((node) => Math.abs(node.x ?? 0)).sort((a, b) => a - b);
+    const sortedY = nodes.map((node) => Math.abs(node.y ?? 0)).sort((a, b) => a - b);
+    const percentile = (values: number[]) =>
+      Math.max(1, values[Math.min(values.length - 1, Math.floor(values.length * 0.88))] ?? 1);
+
+    const halfW = VIEW_W / 2 - padding;
+    const halfH = VIEW_H / 2 - padding;
+    const scale = Math.min(halfW / percentile(sortedX), halfH / percentile(sortedY), 6);
+
+    for (const node of nodes) {
+      node.x = Math.max(-halfW, Math.min(halfW, (node.x ?? 0) * scale));
+      node.y = Math.max(-halfH, Math.min(halfH, (node.y ?? 0) * scale));
     }
 
     setLayout({ nodes, links });
@@ -112,16 +128,41 @@ export function CollaborationMap({ data }: { data: Neighbourhood }) {
     return <div className="skeleton h-[380px] w-full rounded-lg" aria-hidden />;
   }
 
-  // Label the centre and the strongest connections; the rest name themselves on
-  // hover. Labelling every node in a busy neighbourhood turns the map into a
-  // wall of overlapping text, and labelling by a fixed weight threshold leaves
-  // sparse artists with no labels at all.
-  const labelled = new Set(
-    [...layout.nodes]
-      .sort((a, b) => Number(b.isRoot) - Number(a.isRoot) || b.weight - a.weight)
-      .slice(0, 13)
-      .map((node) => node.id),
-  );
+  // Which nodes get a permanent label.
+  //
+  // Two rules, in order. Strongest connections first, so the names that appear
+  // are the ones that matter. Then an actual collision check: a label is only
+  // drawn if its box does not overlap one already placed. Ranking alone is not
+  // enough — in a tight cluster the top ten names land on top of each other,
+  // which is worse than showing five. Everything else names itself on hover.
+  const labelled = new Set<string>();
+  const placed: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+
+  for (const node of [...layout.nodes].sort(
+    (a, b) => Number(b.isRoot) - Number(a.isRoot) || b.weight - a.weight,
+  )) {
+    const fontSize = node.isRoot ? 16 : 12;
+    // Cheap proxy for text width; exact metrics would need a canvas measure.
+    const halfWidth = (node.name.length * fontSize * 0.5) / 2;
+    const cx = node.x ?? 0;
+    const cy = (node.y ?? 0) - radiusFor(node) - 8;
+    const box = {
+      x1: cx - halfWidth,
+      y1: cy - fontSize,
+      x2: cx + halfWidth,
+      y2: cy + 4,
+    };
+
+    const overlaps = placed.some(
+      (other) => box.x1 < other.x2 && box.x2 > other.x1 && box.y1 < other.y2 && box.y2 > other.y1,
+    );
+    // The centre is always labelled, overlap or not.
+    if (overlaps && !node.isRoot) continue;
+
+    labelled.add(node.id);
+    placed.push(box);
+    if (placed.length >= 14) break;
+  }
   const isDimmed = (id: string) => {
     if (!hovered) return false;
     if (id === hovered) return false;

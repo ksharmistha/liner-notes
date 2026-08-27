@@ -28,6 +28,7 @@ import path from "node:path";
 
 import { closeDriver, writeQuery } from "../src/lib/db";
 import { AppError } from "../src/lib/errors";
+import { toSearchName } from "../src/lib/search-name";
 import type { GraphSnapshot } from "./graph-types";
 
 const BATCH_SIZE = 500;
@@ -222,7 +223,7 @@ async function main(): Promise<void> {
     "artists",
     snapshot.artists.map((artist) => ({
       ...artist,
-      searchName: artist.name.toLowerCase(),
+      searchName: toSearchName(artist.name),
       creditCount: creditCounts.get(artist.mbid) ?? 0,
     })),
     MERGE_ARTISTS,
