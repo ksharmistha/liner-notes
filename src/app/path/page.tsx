@@ -12,16 +12,21 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-type Props = { searchParams: Promise<{ from?: string }> };
+type Props = { searchParams: Promise<{ from?: string; to?: string }> };
 
 export default async function PathPage({ searchParams }: Props) {
-  const { from } = await searchParams;
+  const { from, to } = await searchParams;
 
-  // Coming from an artist page, the first slot is pre-filled. If that lookup
-  // fails the picker just starts empty — a broken prefill should not cost the
-  // visitor the whole feature.
-  const prefill = from ? await load(() => getArtistProfile(from)) : null;
-  const initialFrom = prefill?.ok ? (prefill.data?.artist ?? null) : null;
+  // Either slot can be pre-filled from the URL: `?from=` when arriving from an
+  // artist page, and `?from=&to=` when following a shared link to a specific
+  // path, which then traces on arrival. If a lookup fails the picker simply
+  // starts empty — a broken prefill should not cost the visitor the feature.
+  const [fromResult, toResult] = await Promise.all([
+    from ? load(() => getArtistProfile(from)) : Promise.resolve(null),
+    to ? load(() => getArtistProfile(to)) : Promise.resolve(null),
+  ]);
+  const initialFrom = fromResult?.ok ? (fromResult.data?.artist ?? null) : null;
+  const initialTo = toResult?.ok ? (toResult.data?.artist ?? null) : null;
 
   return (
     <div className="space-y-8">
@@ -37,7 +42,7 @@ export default async function PathPage({ searchParams }: Props) {
         </p>
       </header>
 
-      <PathFinder initialFrom={initialFrom} />
+      <PathFinder initialFrom={initialFrom} initialTo={initialTo} />
     </div>
   );
 }

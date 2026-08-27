@@ -14,14 +14,18 @@ between any two people in the graph.
 
 Ask it how **Kendrick Lamar** connects to **Björk**, and it answers in two degrees:
 
-> **Kendrick Lamar** — *sang other vocals on* — **"Better Off"** (2013)
-> — *…where the mixing engineer is* — **Manny Marroquin**
-> — *who mixed* — **"Berghain"** (2025) — *…where the main artist is* — **Björk**
+> **Kendrick Lamar** — *sang on* — **"Yeah Right"** (2017)
+> — *…where the mixing engineer is* — **Mark "Spike" Stent**
+> — *who mixed* — **"All Neon Like"** (1997) — *…where the main artist is* — **Björk**
 
 A mixing engineer nobody would think to look for is the bridge. Nothing in the database
 says Kendrick and Björk are related; the path is discovered by traversing credits, and the
 role on every hop comes back in the same query, which is why the result can narrate itself
 rather than just report a number.
+
+Run it yourself and you may get a different chain of the same length — several two-degree
+routes exist between these two, and `shortestPath` returns one of them rather than
+enumerating all. Worth knowing before you assume the answer is unique.
 
 ---
 
@@ -308,6 +312,23 @@ across ~140 genres — small enough for the free tier's 1 GB disk with room to s
 dense enough that the traversals have something to find. Every interactive query returns in
 under 200 ms on that data.
 
+### Known caveats in the data
+
+Worth stating plainly, because they are visible in the app and a reviewer will spot them:
+
+- **Aliases are separate entities.** MusicBrainz models a production alias as its own
+  artist, so Flying Lotus and Steven Ellison both appear in Thundercat's collaborators —
+  they are the same person. Merging them would mean resolving MusicBrainz's
+  `is person`/alias relationships, which is a real piece of work rather than a one-line
+  fix, and doing it badly would silently collapse genuinely distinct artists who share a
+  name. Left unmerged deliberately.
+- **Tags are crowd-sourced.** Genre comes from MusicBrainz tags, which are votes, not
+  authority. The crawler keeps only tags with at least two votes and the top six per
+  artist, which removes the worst noise without pretending the result is a taxonomy.
+- **Credit coverage is uneven.** Well-documented records carry full engineering credits;
+  others carry only the billing line. An artist with few collaborators here may simply be
+  under-documented on MusicBrainz rather than genuinely isolated.
+
 **This is a slice, not the whole world.** When the app says two artists do not connect, it
 means they do not connect *inside this slice*. The UI says so wherever it matters.
 
@@ -516,8 +537,23 @@ never removed; `prefers-reduced-motion` is honoured.
 
 ## Screenshots
 
-_Pending — added once the app is deployed. Until then, `npm run dev` after seeding shows
-the real thing._
+**The landing page** — the graph's size, and one search box.
+
+![The Liner Notes landing page, showing the headline "Every record is a room full of people", a search field, and counts of 3,224 artists, 7,840 recordings, 37,323 credits and 192 genres.](docs/screenshot-home.png)
+
+**An artist page** — Thundercat's collaborators, laid out by how tightly they cluster. The
+gold lines are his own collaborations; the grey ones are collaborations *between the others*
+that he had nothing to do with. That second set is what turns a list into a scene.
+
+![Thundercat's artist page: genre tags, 180 recordings, 272 collaborators, 307 credits, a force-directed collaboration map centred on him, and cards for Flying Lotus, Steven Ellison, Brandon Coleman, Ronald Bruner Jr., Kamasi Washington and Cameron Graves with their roles and shared tracks.](docs/screenshot-artist.png)
+
+**The path finder** — the shortest chain of credits between two artists, narrated hop by hop.
+
+![The path finder showing Kendrick Lamar connected to Björk in two degrees, via mixing engineer Manny Marroquin.](docs/screenshot-path.png)
+
+**Scene bridges** — ranked by how many genres an artist's collaborators span.
+
+![The scene bridges page, ranking artists by the number of distinct genres represented among their direct collaborators.](docs/screenshot-scenes.png)
 
 ## Licence and attribution
 

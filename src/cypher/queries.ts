@@ -390,14 +390,18 @@ MATCH (a:Artist)
 WHERE a.creditCount >= $minCredits
 MATCH (a)-[${CREDIT}]->(:Recording)<-[${CREDIT}]-(peer:Artist)
 WHERE peer.mbid <> a.mbid
-MATCH (peer)-[:TAGGED_AS]->(g:Genre)
-WITH a, count(DISTINCT peer) AS peerCount, collect(DISTINCT g.name) AS genres
-WHERE peerCount >= $minCollaborators
+WITH a, collect(DISTINCT peer) AS peers
+WHERE size(peers) >= $minCollaborators
+UNWIND peers AS peer
+MATCH (peer)-[tag:TAGGED_AS]->(g:Genre)
+WITH a, size(peers) AS peerCount, g.name AS genre, sum(tag.count) AS votes
+ORDER BY votes DESC
+WITH a, peerCount, collect(genre) AS genres
 RETURN
   ${artist("a")} AS artist,
   peerCount,
   size(genres) AS genreSpan,
-  genres[..10] AS genres
+  genres[..8] AS genres
 ORDER BY genreSpan DESC, peerCount DESC, a.name ASC
 LIMIT $limit
 `;

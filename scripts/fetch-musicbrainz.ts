@@ -68,6 +68,24 @@ const MAX_TAGS_PER_ARTIST = 6;
 /** Tags below this vote count are noise (misspellings, one-off jokes). */
 const MIN_TAG_VOTES = 2;
 
+/**
+ * Tags that are not genres.
+ *
+ * MusicBrainz tagging is free-form, so the same field carries "nu jazz" and
+ * "2010s". A decade is a useful thing to know and a useless thing to call a
+ * genre: left in, it attaches to almost every popular artist, which both
+ * clutters the chips and inflates the "how many genres do this person's
+ * collaborators span?" ranking with a dimension that says nothing about
+ * musical range.
+ */
+function isGenreTag(name: string): boolean {
+  const value = name.trim().toLowerCase();
+  if (/^\d{4}s$/.test(value)) return false; // 1990s, 2010s
+  if (/^\d{4}$/.test(value)) return false; // a bare year
+  if (/^(19|20)\d0's$/.test(value)) return false; // 1990's
+  return true;
+}
+
 // --- credit normalisation ---
 
 type MappedCredit = { type: CreditEdge["type"]; role: string; detail: string | null };
@@ -395,7 +413,7 @@ async function main(): Promise<void> {
     // top few well-voted tags gives a usable genre signal without importing
     // every stray label someone once applied.
     const tags = (detail?.tags ?? [])
-      .filter((tag) => tag.count >= MIN_TAG_VOTES && tag.name.length < 40)
+      .filter((tag) => tag.count >= MIN_TAG_VOTES && tag.name.length < 40 && isGenreTag(tag.name))
       .sort((a, b) => b.count - a.count)
       .slice(0, MAX_TAGS_PER_ARTIST);
     for (const tag of tags) {

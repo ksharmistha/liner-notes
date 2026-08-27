@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ArtistSearch } from "./ArtistSearch";
 import { PathChain } from "./PathChain";
@@ -24,9 +24,15 @@ type Result =
  * a crawled slice of MusicBrainz, so plenty of pairs genuinely do not connect
  * inside it — and it deserves an explanation rather than an error.
  */
-export function PathFinder({ initialFrom }: { initialFrom?: Artist | null }) {
+export function PathFinder({
+  initialFrom,
+  initialTo,
+}: {
+  initialFrom?: Artist | null;
+  initialTo?: Artist | null;
+}) {
   const [from, setFrom] = useState<Artist | null>(initialFrom ?? null);
-  const [to, setTo] = useState<Artist | null>(null);
+  const [to, setTo] = useState<Artist | null>(initialTo ?? null);
   const [depth, setDepth] = useState<number>(8);
   const [result, setResult] = useState<Result>({ status: "idle" });
 
@@ -53,6 +59,20 @@ export function PathFinder({ initialFrom }: { initialFrom?: Artist | null }) {
       });
     }
   }
+
+  // A URL carrying both artists is a shareable link to a specific path, so it
+  // traces on arrival rather than making the visitor press the button to see
+  // the thing they followed the link for. Guarded by a ref so it happens once,
+  // and never again after the visitor starts changing the selection.
+  const autoTraced = useRef(false);
+  useEffect(() => {
+    if (autoTraced.current) return;
+    if (!initialFrom || !initialTo || initialFrom.mbid === initialTo.mbid) return;
+    autoTraced.current = true;
+    void findPath();
+    // findPath reads `from`/`to`, which are seeded from these on first render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFrom, initialTo]);
 
   function swap() {
     setFrom(to);
@@ -133,6 +153,7 @@ export function PathFinder({ initialFrom }: { initialFrom?: Artist | null }) {
           <h2 className="mt-2 font-display text-2xl">
             {from?.name} &rarr; {to?.name}
           </h2>
+          <ShareLink from={from} to={to} depth={depth} />
           <div className="mt-6">
             <PathChain path={result.path} />
           </div>
@@ -158,6 +179,47 @@ export function PathFinder({ initialFrom }: { initialFrom?: Artist | null }) {
         </EmptyState>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Shows the permalink for the path currently on screen.
+ *
+ * Rendered as a read-only field rather than a copy button because a clipboard
+ * write needs a secure context and silently does nothing when the page is
+ * served over plain HTTP — selecting visible text always works.
+ */
+function ShareLink({
+  from,
+  to,
+  depth,
+}: {
+  from: Artist | null;
+  to: Artist | null;
+  depth: number;
+}) {
+  const [href, setHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!from || !to) return;
+    setHref(
+      `${window.location.origin}/path?from=${from.mbid}&to=${to.mbid}&depth=${depth}`,
+    );
+  }, [from, to, depth]);
+
+  if (!href) return null;
+
+  return (
+    <p className="mt-3 flex items-center gap-2 text-xs text-paper-faint">
+      <span className="label">Link to this path</span>
+      <input
+        readOnly
+        value={href}
+        onFocus={(event) => event.currentTarget.select()}
+        className="min-w-0 flex-1 truncate rounded border border-ink-line bg-ink px-2 py-1 font-mono text-[0.7rem] text-paper-muted"
+        aria-label="Permalink to this collaboration path"
+      />
+    </p>
   );
 }
 
