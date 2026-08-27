@@ -117,8 +117,7 @@ export async function getNeighbourhood(mbid: string, limit = 24): Promise<Neighb
             source: row.source as string,
             target: row.target as string,
             weight: row.weight as number,
-          }),
-          { timeoutMs: 20_000 },
+          })
         )
       : [];
 
@@ -186,7 +185,6 @@ export async function findCollaborationPath(
         PATH_QUERIES[maxDepth],
         { fromMbid, toMbid },
         (row) => row as unknown as RawPath,
-        { timeoutMs: 25_000 },
       );
       shortestPathSupported = true;
       return path ? toCollaborationPath(path) : null;
@@ -206,7 +204,6 @@ export async function findCollaborationPath(
       query,
       { fromMbid, toMbid },
       (row) => row as unknown as RawPath,
-      { timeoutMs: 25_000 },
     );
     if (path) return toCollaborationPath(path);
   }
@@ -231,7 +228,6 @@ export async function getSoleConnectors(
       unlockedCount: row.unlockedCount as number,
       examples: row.examples as SoleConnector["examples"],
     }),
-    { timeoutMs: 25_000 },
   );
 }
 
@@ -248,7 +244,6 @@ export async function getNearMisses(
       mutualCount: row.mutualCount as number,
       mutuals: row.mutuals as NearMiss["mutuals"],
     }),
-    { timeoutMs: 25_000 },
   );
 }
 
@@ -266,7 +261,6 @@ export async function getSceneBridges(
       genreSpan: row.genreSpan as number,
       genres: row.genres as string[],
     }),
-    { timeoutMs: 30_000 },
   );
 }
 
@@ -278,7 +272,6 @@ export async function getMostConnected(limit = 12, minCredits = 25): Promise<Con
       artist: row.artist as Artist,
       collaboratorCount: row.collaboratorCount as number,
     }),
-    { timeoutMs: 30_000 },
   );
 }
 

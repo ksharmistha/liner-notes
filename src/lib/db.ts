@@ -78,8 +78,22 @@ export function asInt(value: number): Integer {
   return neo4j.int(Math.trunc(value));
 }
 
+/**
+ * Ceiling for any interactive read.
+ *
+ * Chosen to sit *below* the host's function timeout rather than above it. On a
+ * serverless platform a query that outlives the function is killed by the
+ * platform, and the visitor gets its generic 504 instead of this app's "that
+ * query took too long" state, with its explanation and a way forward. Failing
+ * first, on our own terms, is worth more than the extra seconds.
+ *
+ * For scale: the slowest query in the app measures ~280ms on the full dataset,
+ * so this is a backstop against pathology, not a budget anything runs near.
+ */
+export const MAX_READ_TIMEOUT_MS = 9_000;
+
 type ReadOptions = {
-  /** Server-side transaction timeout. Keeps a pathological query from pinning the instance. */
+  /** Server-side transaction timeout. Clamped to `MAX_READ_TIMEOUT_MS`. */
   timeoutMs?: number;
 };
 
@@ -104,7 +118,9 @@ export async function readQuery<T>(
     const { records } = await driver.executeQuery(cypher, params, {
       routing: neo4j.routing.READ,
       ...(database ? { database } : {}),
-      transactionConfig: { timeout: options.timeoutMs ?? 15_000 },
+      transactionConfig: {
+        timeout: Math.min(options.timeoutMs ?? MAX_READ_TIMEOUT_MS, MAX_READ_TIMEOUT_MS),
+      },
     });
     return records.map((record) => map(record.toObject()));
   } catch (err) {
@@ -143,6 +159,8 @@ export async function writeQuery<T = unknown>(
     const { records } = await driver.executeQuery(cypher, params, {
       routing: neo4j.routing.WRITE,
       ...(database ? { database } : {}),
+      // Writes run from the CLI seed script, never from a request, so they are
+      // not subject to any function timeout and keep a generous budget.
       transactionConfig: { timeout: options.timeoutMs ?? 60_000 },
     });
     return records.map((record) => record.toObject() as T);
