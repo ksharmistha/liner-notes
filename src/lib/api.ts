@@ -18,7 +18,7 @@ export function errorResponse(err: unknown): NextResponse {
   }
 
   return NextResponse.json(
-    { error: true, kind: appError.kind, message: appError.userMessage, hint: appError.hint },
+    { error: true, kind: appError.kind, message: appError.userMessage, hint: appError.publicHint },
     { status: appError.status },
   );
 }

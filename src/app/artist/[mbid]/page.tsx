@@ -45,7 +45,7 @@ export default async function ArtistPage({ params }: Params) {
   // between "try again" and "you took a wrong turn".
   if (!profileResult.ok) {
     return (
-      <ErrorState title={profileResult.error.userMessage} hint={profileResult.error.hint}>
+      <ErrorState title={profileResult.error.userMessage} hint={profileResult.error.publicHint}>
         <Link href="/" className="text-sm text-amber-soft hover:underline">
           Back to the start &rarr;
         </Link>
@@ -147,7 +147,7 @@ export default async function ArtistPage({ params }: Params) {
             without their credits being.
           </EmptyState>
         ) : (
-          <ErrorState title={neighbourhood.error.userMessage} hint={neighbourhood.error.hint} />
+          <ErrorState title={neighbourhood.error.userMessage} hint={neighbourhood.error.publicHint} />
         )}
       </section>
 
@@ -192,7 +192,7 @@ export default async function ArtistPage({ params }: Params) {
         ) : collaborators.ok ? (
           <EmptyState title="No shared credits found." />
         ) : (
-          <ErrorState title={collaborators.error.userMessage} hint={collaborators.error.hint} />
+          <ErrorState title={collaborators.error.userMessage} hint={collaborators.error.publicHint} />
         )}
       </section>
 
@@ -224,7 +224,7 @@ export default async function ArtistPage({ params }: Params) {
               of a well-connected corner of the graph.
             </EmptyState>
           ) : (
-            <ErrorState title={soleConnectors.error.userMessage} hint={soleConnectors.error.hint} />
+            <ErrorState title={soleConnectors.error.userMessage} hint={soleConnectors.error.publicHint} />
           )}
         </div>
 
@@ -252,7 +252,7 @@ export default async function ArtistPage({ params }: Params) {
           ) : nearMisses.ok ? (
             <EmptyState title="Nobody close enough to count as a near miss." />
           ) : (
-            <ErrorState title={nearMisses.error.userMessage} hint={nearMisses.error.hint} />
+            <ErrorState title={nearMisses.error.userMessage} hint={nearMisses.error.publicHint} />
           )}
         </div>
       </section>

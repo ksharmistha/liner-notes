@@ -75,7 +75,7 @@ export default async function ScenesPage() {
             Seed the database with <code className="font-mono">npm run seed</code> first.
           </EmptyState>
         ) : (
-          <ErrorState title={bridges.error.userMessage} hint={bridges.error.hint} />
+          <ErrorState title={bridges.error.userMessage} hint={bridges.error.publicHint} />
         )}
       </section>
 
@@ -101,7 +101,7 @@ export default async function ScenesPage() {
         ) : connected.ok ? (
           <EmptyState title="No data yet." />
         ) : (
-          <ErrorState title={connected.error.userMessage} hint={connected.error.hint} />
+          <ErrorState title={connected.error.userMessage} hint={connected.error.publicHint} />
         )}
       </section>
     </div>

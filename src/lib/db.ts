@@ -191,7 +191,7 @@ export async function checkHealth(): Promise<HealthStatus> {
       ok: false,
       kind: appError.kind,
       message: appError.userMessage,
-      hint: appError.hint,
+      hint: appError.publicHint,
     };
   }
 }

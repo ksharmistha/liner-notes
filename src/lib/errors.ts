@@ -16,6 +16,18 @@ export type AppErrorKind =
   | "not_found"
   | "query_failed";
 
+/**
+ * Kinds whose hint describes *server configuration* rather than something the
+ * person reading it can do.
+ *
+ * "Set COGNODB_URI and COGNODB_PASSWORD in the environment" is exactly what an
+ * operator needs and exactly what a visitor to a public deployment cannot act
+ * on — it names internal environment variables to an audience that has no
+ * business seeing them. These hints stay in the logs and in development, and
+ * are withheld from production responses.
+ */
+const OPERATOR_ONLY_HINTS = new Set<AppErrorKind>(["not_configured", "unauthorized"]);
+
 export class AppError extends Error {
   readonly kind: AppErrorKind;
   readonly status: number;
@@ -36,6 +48,19 @@ export class AppError extends Error {
     this.status = status;
     this.userMessage = userMessage;
     this.hint = opts.hint;
+  }
+
+  /**
+   * The hint as it may be shown to whoever triggered the error.
+   *
+   * `hint` itself is always the full operator-facing text, so logging keeps
+   * the detail; only what crosses the wire in production is trimmed.
+   */
+  get publicHint(): string | undefined {
+    if (process.env.NODE_ENV === "production" && OPERATOR_ONLY_HINTS.has(this.kind)) {
+      return undefined;
+    }
+    return this.hint;
   }
 
   static notConfigured(cause?: unknown) {

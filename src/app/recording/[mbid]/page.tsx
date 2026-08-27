@@ -33,7 +33,7 @@ export default async function RecordingPage({ params }: Params) {
   const result = await load(() => getRecording(mbid));
 
   if (!result.ok) {
-    return <ErrorState title={result.error.userMessage} hint={result.error.hint} />;
+    return <ErrorState title={result.error.userMessage} hint={result.error.publicHint} />;
   }
   if (!result.data) notFound();
 

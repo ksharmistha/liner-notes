@@ -49,7 +49,7 @@ export default async function HomePage() {
             <Stat value={number(stats.data?.genres ?? 0)} label="Genres" />
           </div>
         ) : (
-          <ErrorState title={stats.error.userMessage} hint={stats.error.hint}>
+          <ErrorState title={stats.error.userMessage} hint={stats.error.publicHint}>
             <p className="text-sm text-paper-faint">
               The pages below will stay empty until the connection recovers. Nothing is
               cached client-side, so a refresh is enough once it does.
@@ -116,7 +116,7 @@ export default async function HomePage() {
             populate the database.
           </p>
         ) : (
-          <ErrorState title={featured.error.userMessage} hint={featured.error.hint} />
+          <ErrorState title={featured.error.userMessage} hint={featured.error.publicHint} />
         )}
       </section>
     </div>
