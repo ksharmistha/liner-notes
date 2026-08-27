@@ -1,0 +1,109 @@
+# CI for Liner Notes.
+#
+# Two jobs, because they prove different things:
+#
+#   build   — the application compiles, type-checks and lints on the Node
+#             versions it claims to support. It runs `next build` with no
+#             database configured at all, which is deliberate: every page is
+#             written to render its error state when the graph is unreachable,
+#             so a green build here is also a regression test for that.
+#
+#   queries — the Cypher actually runs. A Neo4j service container stands in for
+#             CognoDB (both speak Bolt and openCypher), the smoke fixture is
+#             seeded, and every query in the app is executed against it. This is
+#             the job that catches a broken traversal, which compiling never
+#             would.
+
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  build:
+    name: Build (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      # Report every version's result rather than cancelling siblings on the
+      # first failure — knowing whether a break is version-specific is the
+      # entire point of a matrix.
+      fail-fast: false
+      matrix:
+        # The floor is package.json's `engines: >=20`; 22 is the current LTS.
+        node-version: ["20.x", "22.x"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        # No COGNODB_* variables on purpose. See the note at the top.
+        run: npm run build
+
+  queries:
+    name: Cypher against a live database
+    runs-on: ubuntu-latest
+
+    services:
+      neo4j:
+        image: neo4j:5
+        env:
+          # Throwaway credentials for an ephemeral container that exists for
+          # the length of this job and is reachable only from it.
+          NEO4J_AUTH: neo4j/testpassword123
+        ports:
+          - 7687:7687
+          - 7474:7474
+
+    env:
+      COGNODB_URI: bolt://localhost:7687
+      COGNODB_USER: neo4j
+      COGNODB_PASSWORD: testpassword123
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Wait for Neo4j
+        # The image ships no healthcheck, and an open Bolt port is not the same
+        # as an initialised database, so poll the HTTP endpoint instead.
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -sf http://localhost:7474 > /dev/null; then
+              echo "Neo4j is up after ${attempt} attempt(s)."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Neo4j did not become reachable in 120s." >&2
+          exit 1
+
+      - name: Seed the smoke fixture
+        run: npm run seed -- --file test-fixtures/smoke-graph.json --reset
+
+      - name: Run every query
+        run: npm run verify
