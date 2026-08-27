@@ -17,7 +17,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const API_ROOT = "https://musicbrainz.org/ws/2";
-const CACHE_DIR = path.join(process.cwd(), "data", ".cache");
+/**
+ * Resolved per call rather than snapshotted at module load.
+ *
+ * A crawl runs for the better part of an hour, and a constant captured at
+ * startup keeps pointing at the old location if the project directory is moved
+ * or renamed underneath it — at which point every cache write fails with
+ * ENOENT and the crawl silently degrades to uncached, un-tagged results.
+ */
+const cacheDir = () => path.join(process.cwd(), "data", ".cache");
 
 /** MusicBrainz asks for <= 1 req/sec sustained. 1100ms leaves headroom for clock drift. */
 const MIN_REQUEST_INTERVAL_MS = 1100;
@@ -52,11 +60,11 @@ export function getStats() {
 
 function cachePathFor(url: string): string {
   const digest = createHash("sha1").update(url).digest("hex");
-  return path.join(CACHE_DIR, `${digest}.json`);
+  return path.join(cacheDir(), `${digest}.json`);
 }
 
 async function ensureCacheDir(): Promise<void> {
-  cacheReady ??= mkdir(CACHE_DIR, { recursive: true }).then(() => undefined);
+  cacheReady ??= mkdir(cacheDir(), { recursive: true }).then(() => undefined);
   return cacheReady;
 }
 
