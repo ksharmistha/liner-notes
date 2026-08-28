@@ -307,10 +307,15 @@ The crawl, in [`scripts/fetch-musicbrainz.ts`](scripts/fetch-musicbrainz.ts):
    without it the graph is a set of stars rather than a connected scene.
 4. Prune artists appearing on a single recording, then fetch full details for the rest.
 
-The dataset this produces is roughly **3,200 artists, 7,800 recordings and 38,000 credits**
-across ~140 genres — small enough for the free tier's 1 GB disk with room to spare, and
-dense enough that the traversals have something to find. Every interactive query returns in
-under 200 ms on that data.
+The dataset this produces is **3,224 artists, 7,840 recordings and
+38,624 credits** across 362 genres, plus 236 band memberships —
+small enough for the free tier's 1 GB disk with room to spare, and dense enough that the
+traversals have something to find. Every interactive query returns in well under a second on
+that data.
+
+The crawl that produced it made 2,304 network requests over about two hours, held to
+MusicBrainz's one-request-per-second limit, with 1,286 further requests served from the
+on-disk cache.
 
 ### Known caveats in the data
 

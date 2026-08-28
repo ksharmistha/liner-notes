@@ -31,7 +31,19 @@ import { AppError } from "../src/lib/errors";
 import { toSearchName } from "../src/lib/search-name";
 import type { GraphSnapshot } from "./graph-types";
 
-const BATCH_SIZE = 500;
+/**
+ * Batch sizes, split by node vs relationship.
+ *
+ * Node MERGEs touch one index and one record each; relationship MERGEs match
+ * two nodes and then write an edge, so they cost several times as much. On the
+ * free (c0) instance — 0.5 burstable vCPU, 256 MB — a 500-row relationship
+ * batch exceeds the transaction timeout outright, which is how the first full
+ * seed against CognoDB failed partway through.
+ */
+const NODE_BATCH_SIZE = 500;
+const RELATIONSHIP_BATCH_SIZE = 200;
+/** Stop halving here; below this the round-trip overhead dominates. */
+const MIN_BATCH_SIZE = 25;
 const RESET = process.argv.includes("--reset");
 
 /** `--file <path>` loads an alternative snapshot; handy for smoke tests. */
@@ -48,16 +60,52 @@ function chunk<T>(items: T[], size: number): T[][] {
   return batches;
 }
 
+/** Tracks how often a batch had to be split, so the run can report it. */
+let splitCount = 0;
+
+/**
+ * Writes one batch, halving and retrying if the transaction times out.
+ *
+ * A managed instance's throughput is not knowable ahead of time — it varies
+ * with the plan, the region and whatever else is sharing the box — so rather
+ * than guessing a batch size that is safe everywhere and slow everywhere, this
+ * starts optimistic and backs off only where it has to. A timeout rolls the
+ * transaction back and every statement here is a MERGE, so retrying a smaller
+ * slice is safe and cannot double-write.
+ *
+ * Only timeouts trigger a split. A constraint violation or a syntax error
+ * would fail identically at every size, so those propagate immediately instead
+ * of being retried log2(n) times.
+ */
+async function writeBatch<T>(cypher: string, rows: T[]): Promise<void> {
+  try {
+    await writeQuery(cypher, { rows });
+  } catch (err) {
+    const timedOut = err instanceof AppError && err.kind === "timeout";
+    if (!timedOut || rows.length <= MIN_BATCH_SIZE) throw err;
+
+    splitCount += 1;
+    const half = Math.ceil(rows.length / 2);
+    await writeBatch(cypher, rows.slice(0, half));
+    await writeBatch(cypher, rows.slice(half));
+  }
+}
+
 /** Runs one statement per batch, reporting progress on a single line. */
-async function runBatched<T>(label: string, rows: T[], cypher: string): Promise<void> {
+async function runBatched<T>(
+  label: string,
+  rows: T[],
+  cypher: string,
+  batchSize: number,
+): Promise<void> {
   if (rows.length === 0) {
     console.log(`  ${label.padEnd(22)} nothing to load`);
     return;
   }
-  const batches = chunk(rows, BATCH_SIZE);
+  const batches = chunk(rows, batchSize);
   let done = 0;
   for (const batch of batches) {
-    await writeQuery(cypher, { rows: batch });
+    await writeBatch(cypher, batch);
     done += batch.length;
     process.stdout.write(`\r  ${label.padEnd(22)} ${done}/${rows.length}`);
   }
@@ -227,18 +275,24 @@ async function main(): Promise<void> {
       creditCount: creditCounts.get(artist.mbid) ?? 0,
     })),
     MERGE_ARTISTS,
+    NODE_BATCH_SIZE,
   );
-  await runBatched("recordings", snapshot.recordings, MERGE_RECORDINGS);
-  await runBatched("genres", snapshot.genres, MERGE_GENRES);
+  await runBatched("recordings", snapshot.recordings, MERGE_RECORDINGS, NODE_BATCH_SIZE);
+  await runBatched("genres", snapshot.genres, MERGE_GENRES, NODE_BATCH_SIZE);
 
   console.log("\nRelationships");
   for (const [type, cypher] of Object.entries(MERGE_CREDITS)) {
     const rows = snapshot.credits.filter((credit) => credit.type === type);
-    await runBatched(type.toLowerCase(), rows, cypher);
+    await runBatched(type.toLowerCase(), rows, cypher, RELATIONSHIP_BATCH_SIZE);
   }
-  await runBatched("member_of", snapshot.memberOf, MERGE_MEMBER_OF);
-  await runBatched("tagged_as", snapshot.taggedAs, MERGE_TAGGED_AS);
+  await runBatched("member_of", snapshot.memberOf, MERGE_MEMBER_OF, RELATIONSHIP_BATCH_SIZE);
+  await runBatched("tagged_as", snapshot.taggedAs, MERGE_TAGGED_AS, RELATIONSHIP_BATCH_SIZE);
 
+  if (splitCount > 0) {
+    console.log(
+      `\n  ${splitCount} batch(es) were split after a timeout — the instance is running close to its limit.`,
+    );
+  }
   console.log("\nDone. Run `npm run verify` to exercise the queries.");
 }
 

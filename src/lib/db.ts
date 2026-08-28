@@ -165,7 +165,17 @@ export async function writeQuery<T = unknown>(
     });
     return records.map((record) => record.toObject() as T);
   } catch (err) {
-    throw toAppError(err);
+    const appError = toAppError(err);
+    // The generic timeout hint is written for someone running a search. A
+    // write that times out means the batch was too big for the instance, which
+    // is a different problem with a different answer.
+    if (appError.kind === "timeout") {
+      throw AppError.timeout(
+        err,
+        "The batch was too large for this instance. The loader will retry with a smaller one.",
+      );
+    }
+    throw appError;
   }
 }
 

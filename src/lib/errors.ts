@@ -96,9 +96,9 @@ export class AppError extends Error {
     );
   }
 
-  static timeout(cause?: unknown) {
+  static timeout(cause?: unknown, hint?: string) {
     return new AppError("timeout", 504, "That query took too long to finish.", {
-      hint: "Try a narrower search, or a smaller maximum path length.",
+      hint: hint ?? "Try a narrower search, or a smaller maximum path length.",
       cause,
     });
   }
