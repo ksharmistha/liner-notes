@@ -36,9 +36,9 @@ export default async function PathPage({ searchParams }: Props) {
           Connect two artists
         </h1>
         <p className="mt-4 text-lg leading-relaxed text-paper-muted">
-          Pick two people and the graph finds the shortest chain of shared credits
-          between them. Each link is a real recording, and each step names what the
-          person actually did on it.
+          Pick two people and the graph finds the shortest chain of collaborations
+          between them. Each step names a recording both of them are credited on, and
+          how many others they share.
         </p>
       </header>
 

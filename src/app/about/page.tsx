@@ -26,7 +26,7 @@ export default function AboutPage() {
       <section>
         <SectionHeading
           title="The data model"
-          hint="Three kinds of node, five kinds of relationship. Everything the app shows is a traversal of this."
+          hint="Three kinds of node and six kinds of relationship — five loaded from MusicBrainz, and one derived by the loader. Everything the app shows is a traversal of this."
         />
         <Card className="!p-4 sm:!p-6">
           <DataModelDiagram />
@@ -38,9 +38,9 @@ export default function AboutPage() {
           <SectionHeading title="Why a graph database?" />
           <div className="space-y-3 text-paper-muted">
             <p>
-              There is no <em>collaboration</em> stored anywhere in this database. What
-              exists is a credit: a person attached to a recording, with a role. Every
-              question the app answers is derived by walking those credits.
+              Nothing in the source data says two people collaborated. What exists is a
+              credit: a person attached to a recording, with a role. Every question the
+              app answers is derived from those credits.
             </p>
             <p>
               &ldquo;Who has Thundercat worked with?&rdquo; is{" "}
@@ -55,8 +55,17 @@ export default function AboutPage() {
             <p>
               The awkwardness compounds. &ldquo;Sole connectors&rdquo; needs the second
               degree, an anti-join against the first, and a count grouped by the{" "}
-              <em>intermediate</em> node. Here it is four lines of Cypher that look like
+              <em>intermediate</em> node. Here it is a few lines of Cypher that look like
               the sentence that describes them.
+            </p>
+            <p>
+              One wrinkle worth stating, because it is visible in the schema below: that
+              two-hop derivation now runs <em>once, when the data is loaded</em>, and its
+              result is stored as a{" "}
+              <code className="font-mono text-sm text-paper">COLLABORATED_WITH</code>{" "}
+              edge between the two artists. It is a materialised view over an immutable
+              snapshot. The pattern still defines what a collaboration is; the loader is
+              simply a better place than half a vCPU to evaluate it 26,686 times.
             </p>
           </div>
         </Card>
@@ -102,7 +111,7 @@ export default function AboutPage() {
           {[
             {
               title: "Shortest path",
-              body: "A variable-length traversal between two artists, up to five collaborations deep. Returns the whole route — nodes and relationships — in one round trip, which is why the result can narrate itself.",
+              body: "A variable-length traversal between two artists, up to five collaborations deep — one relationship is one degree. Returns the whole route in one round trip, with the evidence for each step on the edge, which is why the result can narrate itself.",
               href: "/path",
               cta: "Try it",
             },
@@ -114,7 +123,7 @@ export default function AboutPage() {
             },
             {
               title: "Scene bridges",
-              body: "Genre lives on the collaborators, not the artist, so this aggregates tags across each person's neighbourhood to measure reach rather than self-description.",
+              body: "Genre lives on the collaborators, not the artist, so this measures reach rather than self-description. The aggregate is computed once at load time and read back as an indexed property.",
               href: "/scenes",
               cta: "See the ranking",
             },
@@ -141,10 +150,14 @@ export default function AboutPage() {
             </p>
             <ul className="ml-5 list-disc space-y-1.5">
               <li>
-                Two properties are denormalised onto each artist at seed time —{" "}
-                <code className="font-mono text-sm text-paper">searchName</code> and{" "}
-                <code className="font-mono text-sm text-paper">creditCount</code> — both
-                indexed, both there to keep interactive queries cheap.
+                Whole-graph aggregates are computed by the loader, not per request:{" "}
+                <code className="font-mono text-sm text-paper">searchName</code>,{" "}
+                <code className="font-mono text-sm text-paper">creditCount</code>,{" "}
+                <code className="font-mono text-sm text-paper">collaboratorCount</code>,{" "}
+                <code className="font-mono text-sm text-paper">genreSpan</code> and the{" "}
+                <code className="font-mono text-sm text-paper">COLLABORATED_WITH</code>{" "}
+                edge itself. All indexed. Three of the ranking queries could not finish
+                on this instance without them.
               </li>
               <li>
                 The second-degree analyses are bounded to an artist&rsquo;s closest

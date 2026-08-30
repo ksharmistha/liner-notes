@@ -1,47 +1,13 @@
 import type { Credit, PathEdge } from "./types";
 
 /**
- * Turns a credit into English.
+ * Turning graph rows into English.
  *
- * The graph stores what MusicBrainz reports — a relationship type plus a role
- * and an optional detail ("instrument" + "fretless bass"). Someone reading the
- * page wants a sentence, not a tuple, and the path view in particular only
- * works if each step reads as a claim: "played fretless bass on", not
- * "PERFORMED_ON / instrument / fretless bass".
+ * Two vocabularies live here because the app has two: a *credit* says what one
+ * person did on one recording, and a *collaboration* says that two people were
+ * on the same recording. The path view speaks the second; the recording page
+ * speaks the first.
  */
-export function describeCredit(credit: Pick<Credit, "kind" | "role" | "detail" | "billing">): string {
-  const detail = credit.detail?.trim();
-
-  if (credit.kind === "PRODUCED") {
-    if (credit.role === "remixer") return "remixed";
-    if (credit.role === "arranger") return detail ? `arranged ${detail} on` : "arranged";
-    if (credit.role === "co-producer") return "co-produced";
-    if (credit.role === "mix DJ") return "mixed";
-    return "produced";
-  }
-
-  if (credit.kind === "ENGINEERED") {
-    if (credit.role === "mixing engineer") return "mixed";
-    if (credit.role === "mastering engineer") return "mastered";
-    if (credit.role === "recording engineer") return "recorded";
-    return "engineered";
-  }
-
-  switch (credit.role) {
-    case "main artist":
-      return credit.billing === "featured" ? "is featured on" : "is credited on";
-    case "vocals":
-      return detail ? `sang ${detail} on` : "sang on";
-    case "instrument":
-      return detail ? `played ${detail} on` : "played on";
-    case "programming":
-      return detail ? `programmed ${detail} on` : "programmed";
-    case "conductor":
-      return "conducted";
-    default:
-      return detail ? `${credit.role} (${detail}) on` : `${credit.role} on`;
-  }
-}
 
 /** Short label used where there is no room for a full phrase. */
 export function creditLabel(credit: Pick<Credit, "kind" | "role" | "detail" | "billing">): string {
@@ -50,51 +16,41 @@ export function creditLabel(credit: Pick<Credit, "kind" | "role" | "detail" | "b
 }
 
 /**
- * How a credit reads when the path arrives at the recording first.
+ * How one collaboration step reads in a path.
  *
- * Credits are stored Artist → Recording, so half the steps in a path are
- * traversed backwards. "…where the vocals — background vocals is" is what you
- * get from reusing the forward label; these are the phrasings that actually
- * read as English in that position.
+ * A step no longer has a role to report: the path walks the materialised
+ * `COLLABORATED_WITH` edge, which says that two people worked on the same
+ * record, not what either of them did on it. What the edge does carry is its
+ * evidence — the recording that put them in a room together, and how many
+ * others did the same — and that is what makes the step readable as a claim
+ * rather than a line in a list.
+ *
+ * Every branch returns a complete phrase. There is no fallback that can emit a
+ * bare property, which is how the old version came to render "undefined on"
+ * once the underlying edge changed shape.
  */
-export function incomingPhrase(credit: Pick<Credit, "kind" | "role" | "detail" | "billing">): string {
-  const detail = credit.detail?.trim();
+export function collaborationPhrase(edge: PathEdge): string {
+  const title = edge.viaTitle?.trim();
+  const also = edge.sharedCount > 1
+    ? ` (and ${edge.sharedCount - 1} more)`
+    : "";
 
-  if (credit.role === "main artist") {
-    return credit.billing === "featured" ? "…which features" : "…where the main artist is";
+  if (!title) {
+    return edge.sharedCount > 1
+      ? `— collaborated on ${edge.sharedCount} recordings with —`
+      : "— collaborated with —";
   }
 
-  if (credit.kind === "PERFORMED_ON") {
-    switch (credit.role) {
-      case "vocals":
-        return detail ? `…where the ${detail} are by` : "…where the vocals are by";
-      case "instrument":
-        return detail ? `…where the ${detail} is played by` : "…which was played on by";
-      case "programming":
-        return detail ? `…where the ${detail} was programmed by` : "…which was programmed by";
-      case "conductor":
-        return "…which was conducted by";
-      default:
-        return `…where the ${credit.role} is`;
-    }
-  }
-
-  if (credit.kind === "PRODUCED") {
-    switch (credit.role) {
-      case "remixer":
-        return "…which was remixed by";
-      case "arranger":
-        return detail ? `…where the ${detail} was arranged by` : "…which was arranged by";
-      case "co-producer":
-        return "…which was co-produced by";
-      default:
-        return "…where the producer is";
-    }
-  }
-
-  return `…where the ${credit.role} is`;
+  const year = edge.viaYear ? ` (${edge.viaYear})` : "";
+  return `— collaborated on “${title}”${year}${also} with —`;
 }
 
-export function edgePhrase(edge: PathEdge): string {
-  return describeCredit(edge);
+/**
+ * The short form, for the summary line above a path.
+ *
+ * "two degrees" is the number people actually say, and it is now literally the
+ * number of relationships in the path.
+ */
+export function degreeLabel(degrees: number): string {
+  return `${degrees} degree${degrees === 1 ? "" : "s"} of separation`;
 }

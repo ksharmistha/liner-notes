@@ -24,9 +24,6 @@
  */
 const CREDIT = ":PERFORMED_ON|PRODUCED|ENGINEERED";
 
-/** Artist -> Recording <- Artist. One "degree of separation" is these two hops. */
-const COLLAB = `-[${CREDIT}]->(:Recording)<-[${CREDIT}]-`;
-
 /** The projection used wherever an artist is returned to the client. */
 const ARTIST_FIELDS = `{
     mbid: %s.mbid,
@@ -69,7 +66,16 @@ ORDER BY rank ASC, a.creditCount DESC, a.name ASC
 LIMIT $limit
 `;
 
-/** Full profile for one artist: identity, genres and headline counts. */
+/**
+ * Full profile for one artist: identity, genres and headline counts.
+ *
+ * `collaboratorCount` is read from the stored property rather than counted by
+ * expanding `(a)-->(:Recording)<--(peer)`. Beyond being cheaper, this is the
+ * only way the number can agree with the rest of the page: the collaboration
+ * map, the path finder and the two analyses all traverse `COLLABORATED_WITH`,
+ * so a headline figure derived from the raw credit graph would quietly
+ * disagree with the ring drawn underneath it.
+ */
 export const ARTIST_PROFILE = `
 MATCH (a:Artist {mbid: $mbid})
 OPTIONAL MATCH (a)-[tag:TAGGED_AS]->(g:Genre)
@@ -77,14 +83,11 @@ WITH a, g, tag
 ORDER BY tag.count DESC
 WITH a, collect(g.name)[..8] AS genres
 OPTIONAL MATCH (a)-[${CREDIT}]->(rec:Recording)
-WITH a, genres, count(DISTINCT rec) AS recordingCount
-OPTIONAL MATCH (a)${COLLAB}(peer:Artist)
-WHERE peer.mbid <> $mbid
 RETURN
   ${artist("a")} AS artist,
   genres,
-  recordingCount,
-  count(DISTINCT peer) AS collaboratorCount
+  count(DISTINCT rec) AS recordingCount,
+  coalesce(a.collaboratorCount, 0) AS collaboratorCount
 `;
 
 /**
@@ -135,10 +138,15 @@ RETURN
  * Direct collaborators: everyone who has a credit on a recording this artist
  * also has a credit on.
  *
- * Note what the graph does here that a join table would not. There is no
- * "collaboration" row anywhere in the database — the relationship is *derived*
- * by walking Artist -> Recording <- Artist, and the same traversal returns the
- * evidence (which tracks, in which roles) in the same pass.
+ * This is the one place that deliberately still walks the raw credit graph
+ * rather than the materialised `COLLABORATED_WITH` edge, because it is the one
+ * place that needs what only the raw graph has: *which* tracks, and in *which*
+ * roles. The materialised edge carries a count and a single representative
+ * recording — enough to draw a map or narrate a path, not enough to list a
+ * working relationship. Anchored to one artist the two-hop expansion is cheap
+ * (measured ~1.5s on the c0 instance); it is the *unanchored* and
+ * second-degree versions of this pattern that could not finish, and those are
+ * the ones that moved.
  */
 export const ARTIST_COLLABORATORS = `
 MATCH (a:Artist {mbid: $mbid})-[mine${CREDIT}]->(rec:Recording)<-[theirs${CREDIT}]-(other:Artist)
@@ -167,32 +175,43 @@ LIMIT $limit
 /**
  * The inner ring of the collaboration map: the artist's strongest direct
  * collaborators, ordered by how many recordings they share.
+ *
+ * The self-exclusion is belt-and-braces. `addPair` in the seed script cannot
+ * emit a self-loop, but `getNeighbourhood` prepends the centre to the id list
+ * it hands to `NEIGHBOURHOOD_LINKS`, so a stray self-edge would put the artist
+ * in their own ring twice rather than failing visibly. One indexed comparison
+ * is cheaper than relying on an invariant enforced in another file.
  */
 export const NEIGHBOURHOOD_RING = `
-MATCH (a:Artist {mbid: $mbid})-[${CREDIT}]->(rec:Recording)<-[${CREDIT}]-(peer:Artist)
+MATCH (a:Artist { mbid: $mbid })-[c:COLLABORATED_WITH]-(peer:Artist)
 WHERE peer.mbid <> $mbid
-WITH a, peer, count(DISTINCT rec) AS weight
+RETURN ${artist("peer")} AS artist, c.sharedCount AS weight
 ORDER BY weight DESC, peer.name ASC
 LIMIT $limit
-RETURN ${artist("peer")} AS artist, weight
 `;
 
 /**
  * The edges *between* the ring members.
  *
- * This is the half that makes the map worth drawing. Without it you get a
- * star — a list with extra steps. With it you can see that Thundercat,
- * Flying Lotus and Kamasi Washington form a triangle while a one-off feature
- * hangs off the side, which is the actual shape of a scene.
+ * This is the half that makes the map worth drawing. A star is a list with
+ * extra steps; the triangles are what show you a scene.
  *
  * Kept as its own query rather than folded into the ring query so that an
- * artist whose collaborators have never met still returns a ring instead of
- * an empty result.
+ * artist whose collaborators have never met still returns a ring instead of an
+ * empty result.
+ *
+ * Written as `UNWIND` over the ids rather than the more natural
+ * `WHERE left.mbid IN $mbids`, because the two are not equivalent in practice.
+ * Neo4j's planner turns the `IN` into an index seek; CognoDB's, measured on a
+ * c0 instance, scanned instead, and the same query took over an hour there
+ * against milliseconds locally. `UNWIND` with an exact-match pattern leaves no
+ * room for that choice: one index seek per id, on any engine.
  */
 export const NEIGHBOURHOOD_LINKS = `
-MATCH (left:Artist)-[${CREDIT}]->(rec:Recording)<-[${CREDIT}]-(right:Artist)
-WHERE left.mbid IN $mbids AND right.mbid IN $mbids AND left.mbid < right.mbid
-RETURN left.mbid AS source, right.mbid AS target, count(DISTINCT rec) AS weight
+UNWIND $mbids AS leftId
+MATCH (left:Artist { mbid: leftId })-[c:COLLABORATED_WITH]-(right:Artist)
+WHERE right.mbid IN $mbids AND leftId < right.mbid
+RETURN leftId AS source, right.mbid AS target, c.sharedCount AS weight
 `;
 
 // ---------------------------------------------------------------------------
@@ -202,10 +221,11 @@ RETURN left.mbid AS source, right.mbid AS target, count(DISTINCT rec) AS weight
 /**
  * The flagship traversal.
  *
- * Finds the shortest chain of shared credits between two artists, where each
- * step alternates Artist -> Recording -> Artist. Two degrees of separation is
- * therefore a four-relationship path, and the query searches to a depth of
- * ten, i.e. five collaborations deep.
+ * Finds the shortest chain of collaborations between two artists by walking
+ * the materialised `COLLABORATED_WITH` edge. One relationship is one degree of
+ * separation, so a depth of 5 searches five collaborations deep — under the
+ * old Artist -> Recording <- Artist pattern the same reach cost ten
+ * relationships and an expansion the c0 instance could not finish.
  *
  * The depth bound has to be a literal in Cypher — it is part of the pattern,
  * not a value — so the supported bounds live in `PATH_QUERIES` below and a
@@ -213,42 +233,57 @@ RETURN left.mbid AS source, right.mbid AS target, count(DISTINCT rec) AS weight
  * into query text; the two artists arrive as `$fromMbid` and `$toMbid`.
  *
  * Returning the whole path (nodes *and* relationships) in one round trip is
- * what lets the UI narrate the route — "played on this track, which was
- * produced by that person, who mixed…" — rather than just reporting a number.
+ * what lets the UI narrate the route — "collaborated with X on this record,
+ * who in turn worked with Y on that one" — rather than just reporting a
+ * number. Each edge carries its own evidence (`sharedCount` and a
+ * representative recording), so narration needs no second query.
  */
 function shortestPathQuery(maxDepth: number): string {
   return `
 MATCH (a:Artist {mbid: $fromMbid}), (b:Artist {mbid: $toMbid})
-MATCH path = shortestPath((a)-[${CREDIT}*..${maxDepth}]-(b))
+MATCH path = shortestPath((a)-[:COLLABORATED_WITH*..${maxDepth}]-(b))
 RETURN
-  [n IN nodes(path) | {
-    kind: head(labels(n)),
-    mbid: n.mbid,
-    name: n.name,
-    title: n.title,
-    year: n.year
-  }] AS nodes,
+  [n IN nodes(path) | { mbid: n.mbid, name: n.name }] AS nodes,
   [r IN relationships(path) | {
-    kind: type(r),
-    role: r.role,
-    detail: r.detail,
-    billing: r.billing,
+    sharedCount: r.sharedCount,
+    viaMbid: r.viaMbid,
+    viaTitle: r.viaTitle,
+    viaYear: r.viaYear,
     fromMbid: startNode(r).mbid,
     toMbid: endNode(r).mbid
   }] AS edges,
-  length(path) AS hops
+  length(path) AS degrees
 `;
 }
 
-/** Supported search depths, in relationships. 10 hops = five collaborations. */
-export const PATH_DEPTHS = [4, 6, 8, 10] as const;
+/**
+ * Supported search depths, in collaborations (= degrees of separation).
+ *
+ * The bound is part of the Cypher pattern rather than a parameter, so each
+ * supported depth exists as its own pre-built query below and a caller selects
+ * one by validated number. This array is the single source of truth: the API
+ * route validates against it and the path finder builds its dropdown from it,
+ * so the two cannot drift apart.
+ */
+export const PATH_DEPTHS = [2, 3, 4, 5] as const;
 export type PathDepth = (typeof PATH_DEPTHS)[number];
 
+/**
+ * The depth used when a caller does not ask for one.
+ *
+ * Four collaborations is deep enough to connect most pairs in a graph this
+ * size while staying well inside the read budget, and it is by construction a
+ * member of `PATH_DEPTHS`, so the default can never be a value the validator
+ * rejects — which is exactly how the previous default of 8 became a 400 on
+ * every first search.
+ */
+export const DEFAULT_PATH_DEPTH: PathDepth = 4;
+
 export const PATH_QUERIES: Record<PathDepth, string> = {
+  2: shortestPathQuery(2),
+  3: shortestPathQuery(3),
   4: shortestPathQuery(4),
-  6: shortestPathQuery(6),
-  8: shortestPathQuery(8),
-  10: shortestPathQuery(10),
+  5: shortestPathQuery(5),
 };
 
 /**
@@ -256,43 +291,39 @@ export const PATH_QUERIES: Record<PathDepth, string> = {
  *
  * CognoDB implements openCypher, and `shortestPath` is a Neo4j extension
  * rather than part of the openCypher core, so the app probes for it once and
- * degrades to this if it is missing: a fixed-length pattern match at each even
- * depth in turn, stopping at the first that returns a row. Because collabs are
- * two relationships each, only even lengths can connect two artists.
+ * degrades to this if it is missing: a fixed-length pattern match at each depth
+ * in turn, stopping at the first that returns a row. Trying depths in ascending
+ * order still yields a genuinely shortest path, and `LIMIT 1` keeps the engine
+ * from enumerating an exponential number of walks.
  *
- * It finds a genuinely shortest path (depths are tried in ascending order) and
- * `LIMIT 1` keeps the engine from enumerating an exponential number of walks.
+ * Depth 1 is included and is not a degenerate case: two artists who have
+ * shared a credit are one collaboration apart, which the old two-relationship
+ * model could only express as a depth of 2.
  */
 function fixedDepthPathQuery(depth: number): string {
   return `
-MATCH path = (a:Artist {mbid: $fromMbid})-[${CREDIT}*${depth}..${depth}]-(b:Artist {mbid: $toMbid})
+MATCH path = (a:Artist {mbid: $fromMbid})-[:COLLABORATED_WITH*${depth}..${depth}]-(b:Artist {mbid: $toMbid})
 RETURN
-  [n IN nodes(path) | {
-    kind: head(labels(n)),
-    mbid: n.mbid,
-    name: n.name,
-    title: n.title,
-    year: n.year
-  }] AS nodes,
+  [n IN nodes(path) | { mbid: n.mbid, name: n.name }] AS nodes,
   [r IN relationships(path) | {
-    kind: type(r),
-    role: r.role,
-    detail: r.detail,
-    billing: r.billing,
+    sharedCount: r.sharedCount,
+    viaMbid: r.viaMbid,
+    viaTitle: r.viaTitle,
+    viaYear: r.viaYear,
     fromMbid: startNode(r).mbid,
     toMbid: endNode(r).mbid
   }] AS edges,
-  length(path) AS hops
+  length(path) AS degrees
 LIMIT 1
 `;
 }
 
 export const FIXED_DEPTH_PATH_QUERIES: Record<number, string> = {
+  1: fixedDepthPathQuery(1),
   2: fixedDepthPathQuery(2),
+  3: fixedDepthPathQuery(3),
   4: fixedDepthPathQuery(4),
-  6: fixedDepthPathQuery(6),
-  8: fixedDepthPathQuery(8),
-  10: fixedDepthPathQuery(10),
+  5: fixedDepthPathQuery(5),
 };
 
 // ---------------------------------------------------------------------------
@@ -315,23 +346,40 @@ export const FIXED_DEPTH_PATH_QUERIES: Record<number, string> = {
  * over a self-join of a credits table against itself twice. Here the shape of
  * the question and the shape of the query are the same thing.
  *
- * Bounded deliberately: only the artist's `$viaLimit` closest collaborators
- * are considered as routes. On a 0.5 vCPU instance an unbounded second-degree
- * expansion from a hub artist is tens of thousands of paths, and the answer
- * barely moves past the first couple of dozen.
+ * **Why this reads `COLLABORATED_WITH`.** Written against the raw credit graph
+ * a degree costs two traversals *through a Recording node*, and recordings are
+ * the high-degree nodes in this model — expanding the second degree from a hub
+ * artist re-walked casts of up to 55 people, tens of thousands of paths, and
+ * on the c0 instance the query did not return inside 9 seconds. Reading the
+ * materialised edge makes a degree exactly one traversal and removes the
+ * Recording fan-out entirely; the `NOT (a)-[:COLLABORATED_WITH]-(far)`
+ * anti-join becomes a single edge existence check rather than a re-derivation
+ * of the whole two-hop pattern.
+ *
+ * Still bounded to the artist's `$viaLimit` closest collaborators: the answer
+ * barely moves past the first couple of dozen, and the bound is what keeps the
+ * cost proportional to the ranking rather than to the hub's full degree.
+ *
+ * **Why the anti-join is a list membership test and not `NOT (a)-[…]-(far)`.**
+ * The pattern-predicate form is the natural way to write "and they have not
+ * worked together", and on this CognoDB instance it is not trustworthy: the
+ * identical predicate evaluated true for every artist in one query shape and
+ * false for every artist in another, so the analysis returned *no rows at all*
+ * while reporting success. Collecting the artist's direct collaborators into
+ * `knownIds` and testing `NOT far.mbid IN knownIds` is unambiguous on any
+ * engine, and the list is bounded by one artist's degree — a few hundred ids
+ * at most. It is also strictly more correct than what it replaces, which only
+ * excluded the `$viaLimit` collaborators it had already ranked.
  */
 export const SOLE_CONNECTORS = `
-MATCH (a:Artist {mbid: $mbid})-[${CREDIT}]->(rec:Recording)<-[${CREDIT}]-(via:Artist)
-WHERE via.mbid <> $mbid
-WITH a, via, count(DISTINCT rec) AS closeness
-ORDER BY closeness DESC, via.name ASC
-LIMIT $viaLimit
-WITH a, collect(via) AS vias
+MATCH (a:Artist { mbid: $mbid })-[c:COLLABORATED_WITH]-(direct:Artist)
+WITH direct, c.sharedCount AS closeness
+ORDER BY closeness DESC, direct.name ASC
+WITH collect(direct.mbid) AS knownIds, collect(direct) AS ranked
+WITH knownIds, ranked[..$viaLimit] AS vias
 UNWIND vias AS via
-MATCH (via)-[${CREDIT}]->(:Recording)<-[${CREDIT}]-(far:Artist)
-WHERE far.mbid <> $mbid
-  AND NOT far IN vias
-  AND NOT (a)${COLLAB}(far)
+MATCH (via)-[:COLLABORATED_WITH]-(far:Artist)
+WHERE far.mbid <> $mbid AND NOT far.mbid IN knownIds
 WITH far, collect(DISTINCT via) AS routes
 WHERE size(routes) = 1
 WITH routes[0] AS connector, collect(far) AS unlocked
@@ -347,21 +395,18 @@ LIMIT $limit
  * Near misses — artists two degrees away who have never shared a credit with
  * this one, ranked by how many collaborators they have in common.
  *
- * The interesting predicate is the negative one: `NOT (a)-->(:Recording)<--(c)`
- * asks "no path of this shape exists", which a graph engine answers by trying
- * to expand and failing fast. The relational equivalent is a `NOT EXISTS`
- * subquery over the same double self-join you just did positively.
+ * The interesting predicate is the negative one: "reachable in two steps, but
+ * not in one". Same list anti-join as `SOLE_CONNECTORS`, and the same reason.
  */
 export const NEAR_MISSES = `
-MATCH (a:Artist {mbid: $mbid})-[${CREDIT}]->(rec:Recording)<-[${CREDIT}]-(via:Artist)
-WHERE via.mbid <> $mbid
-WITH a, via, count(DISTINCT rec) AS closeness
-ORDER BY closeness DESC, via.name ASC
-LIMIT $viaLimit
-MATCH (via)-[${CREDIT}]->(:Recording)<-[${CREDIT}]-(candidate:Artist)
-WHERE candidate.mbid <> $mbid
-  AND candidate.mbid <> via.mbid
-  AND NOT (a)${COLLAB}(candidate)
+MATCH (a:Artist { mbid: $mbid })-[c:COLLABORATED_WITH]-(direct:Artist)
+WITH direct, c.sharedCount AS closeness
+ORDER BY closeness DESC, direct.name ASC
+WITH collect(direct.mbid) AS knownIds, collect(direct) AS ranked
+WITH knownIds, ranked[..$viaLimit] AS vias
+UNWIND vias AS via
+MATCH (via)-[:COLLABORATED_WITH]-(candidate:Artist)
+WHERE candidate.mbid <> $mbid AND NOT candidate.mbid IN knownIds
 WITH candidate, collect(DISTINCT via) AS mutuals
 RETURN
   ${artist("candidate")} AS artist,
@@ -380,29 +425,28 @@ LIMIT $limit
  * "what does this person play?" but "how many different rooms do they get
  * called into?".
  *
- * Filtered by `creditCount` (a degree counter denormalised onto Artist at seed
- * time) so the scan starts from a few hundred well-connected artists rather
- * than every node in the graph. On the free tier that is the difference
- * between a query that answers and one that times out.
+ * **This is a whole-graph aggregate, so it is not computed at query time.**
+ * The previous version scanned every sufficiently-credited artist, expanded
+ * each one's neighbourhood through Recording nodes, expanded every neighbour
+ * again to its genre tags, and summed tag votes — per request, for an answer
+ * that only changes when the database is re-seeded. On the c0 instance it did
+ * not return.
+ *
+ * `genreSpan` and `sceneGenres` are now computed once by the seed script, from
+ * the snapshot already in memory, and stored on the artist. What is left here
+ * is an indexed range scan and a sort: no traversal at all. The ranking is the
+ * same ranking — the votes are summed over the same tags, in the same order —
+ * it is simply summed on the loader's machine instead of half a vCPU's.
  */
 export const SCENE_BRIDGES = `
 MATCH (a:Artist)
-WHERE a.creditCount >= $minCredits
-MATCH (a)-[${CREDIT}]->(:Recording)<-[${CREDIT}]-(peer:Artist)
-WHERE peer.mbid <> a.mbid
-WITH a, collect(DISTINCT peer) AS peers
-WHERE size(peers) >= $minCollaborators
-UNWIND peers AS peer
-MATCH (peer)-[tag:TAGGED_AS]->(g:Genre)
-WITH a, size(peers) AS peerCount, g.name AS genre, sum(tag.count) AS votes
-ORDER BY votes DESC
-WITH a, peerCount, collect(genre) AS genres
+WHERE a.genreSpan >= $minGenreSpan AND a.collaboratorCount >= $minCollaborators
 RETURN
   ${artist("a")} AS artist,
-  peerCount,
-  size(genres) AS genreSpan,
-  genres[..8] AS genres
-ORDER BY genreSpan DESC, peerCount DESC, a.name ASC
+  a.collaboratorCount AS peerCount,
+  a.genreSpan AS genreSpan,
+  a.sceneGenres[..8] AS genres
+ORDER BY a.genreSpan DESC, a.collaboratorCount DESC, a.name ASC
 LIMIT $limit
 `;
 
@@ -410,21 +454,50 @@ LIMIT $limit
  * The busiest people in the graph, by distinct collaborators rather than by
  * track count — a session drummer on one long album should not outrank someone
  * who has worked with fifty different artists.
+ *
+ * Was the same shape as the old `SCENE_BRIDGES`: scan the artists, expand each
+ * through Recording nodes, `count(DISTINCT peer)`. It technically returned,
+ * but at ~9.0s against a 9.0s budget it was one busy moment away from failing,
+ * which is not a passing query.
+ *
+ * `collaboratorCount` is the same number, materialised at seed time and
+ * indexed, so this is now a range scan over an index with the ordering it is
+ * already sorted by — no expansion, and no large intermediate result set to
+ * sort.
  */
 export const MOST_CONNECTED = `
 MATCH (a:Artist)
-WHERE a.creditCount >= $minCredits
-MATCH (a)-[${CREDIT}]->(:Recording)<-[${CREDIT}]-(peer:Artist)
-WHERE peer.mbid <> a.mbid
-WITH a, count(DISTINCT peer) AS collaboratorCount
-RETURN ${artist("a")} AS artist, collaboratorCount
-ORDER BY collaboratorCount DESC, a.name ASC
+WHERE a.collaboratorCount >= $minCollaborators
+RETURN ${artist("a")} AS artist, a.collaboratorCount AS collaboratorCount
+ORDER BY a.collaboratorCount DESC, a.name ASC
 LIMIT $limit
 `;
 
 // ---------------------------------------------------------------------------
 // Housekeeping
 // ---------------------------------------------------------------------------
+
+/**
+ * Integrity of the derived layer, for `npm run verify`.
+ *
+ * The failure this exists to catch is the silent one: an application seeded
+ * against an older loader has every node and every credit in place and looks
+ * healthy, but no `COLLABORATED_WITH` edges — so the map renders empty and the
+ * path finder reports "not connected" for every pair rather than erroring.
+ * Counting the derived layer directly turns that into a loud failure.
+ *
+ * `OPTIONAL MATCH` on purpose: when there are no collaboration edges at all,
+ * this must return a row saying zero rather than returning no rows.
+ */
+export const MODEL_HEALTH = `
+MATCH (a:Artist)
+WITH
+  count(a) AS artists,
+  sum(CASE WHEN coalesce(a.collaboratorCount, 0) > 0 THEN 1 ELSE 0 END) AS linkedArtists,
+  sum(CASE WHEN coalesce(a.genreSpan, 0) > 0 THEN 1 ELSE 0 END) AS scenedArtists
+OPTIONAL MATCH ()-[c:COLLABORATED_WITH]->()
+RETURN artists, linkedArtists, scenedArtists, count(c) AS collaborationEdges
+`;
 
 /** Node and relationship counts for the landing page. */
 export const GRAPH_STATS = `

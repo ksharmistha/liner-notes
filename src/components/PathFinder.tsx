@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { ArtistSearch } from "./ArtistSearch";
 import { PathChain } from "./PathChain";
 import { Card, EmptyState, ErrorState } from "./ui";
-import { PATH_DEPTHS } from "@/cypher/queries";
+import { DEFAULT_PATH_DEPTH, PATH_DEPTHS } from "@/cypher/queries";
+import { degreeLabel } from "@/lib/credit-phrases";
 import type { Artist, CollaborationPath } from "@/lib/types";
 
 type Result =
@@ -33,7 +34,9 @@ export function PathFinder({
 }) {
   const [from, setFrom] = useState<Artist | null>(initialFrom ?? null);
   const [to, setTo] = useState<Artist | null>(initialTo ?? null);
-  const [depth, setDepth] = useState<number>(8);
+  // Seeded from the same constant the API validates against, so the value the
+  // dropdown opens on is always one the server accepts.
+  const [depth, setDepth] = useState<number>(DEFAULT_PATH_DEPTH);
   const [result, setResult] = useState<Result>({ status: "idle" });
 
   const ready = Boolean(from && to && from.mbid !== to.mbid);
@@ -113,7 +116,7 @@ export function PathFinder({
             >
               {PATH_DEPTHS.map((value) => (
                 <option key={value} value={value}>
-                  up to {value / 2} collaboration{value / 2 === 1 ? "" : "s"}
+                  up to {value} collaborations
                 </option>
               ))}
             </select>
@@ -147,8 +150,10 @@ export function PathFinder({
       {result.status === "found" ? (
         <Card>
           <p className="label">
-            {result.path.degrees} degree{result.path.degrees === 1 ? "" : "s"} of separation ·{" "}
-            {result.path.hops} relationships traversed
+            {degreeLabel(result.path.degrees)}
+            {result.path.degrees > 1
+              ? ` · via ${result.path.degrees - 1} ${result.path.degrees === 2 ? "person" : "people"}`
+              : " · they have worked together directly"}
           </p>
           <h2 className="mt-2 font-display text-2xl">
             {from?.name} &rarr; {to?.name}
@@ -174,8 +179,8 @@ export function PathFinder({
 
       {result.status === "idle" ? (
         <EmptyState title="Choose two artists to see how they connect.">
-          Every step in the chain is a real credit on a real recording — no inferred or
-          derived links.
+          Every step is backed by a recording both people are actually credited on — the
+          chain is derived from real credits, never guessed at.
         </EmptyState>
       ) : null}
     </div>

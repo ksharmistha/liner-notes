@@ -6,13 +6,17 @@
  * result to the plain-JSON shapes in `types.ts`.
  */
 
+import type { RecordShape } from "neo4j-driver";
+
 import {
   ARTIST_COLLABORATORS,
   ARTIST_MEMBERSHIPS,
   ARTIST_PROFILE,
+  DEFAULT_PATH_DEPTH,
   FEATURED_ARTISTS,
   FIXED_DEPTH_PATH_QUERIES,
   GRAPH_STATS,
+  MODEL_HEALTH,
   MOST_CONNECTED,
   NEAR_MISSES,
   NEIGHBOURHOOD_LINKS,
@@ -25,7 +29,7 @@ import {
   type PathDepth,
 } from "@/cypher/queries";
 import { asInt, readOne, readQuery } from "./db";
-import { AppError } from "./errors";
+import { AppError, toAppError } from "./errors";
 import { toSearchName } from "./search-name";
 import type {
   Artist,
@@ -35,6 +39,7 @@ import type {
   ConnectedArtist,
   GraphStats,
   Memberships,
+  ModelHealth,
   NearMiss,
   Neighbourhood,
   NeighbourhoodLink,
@@ -144,22 +149,58 @@ function looksUnsupported(error: unknown): boolean {
   );
 }
 
-type RawPath = {
-  nodes: Array<{ kind: string; mbid: string; name: string | null; title: string | null; year: number | null }>;
-  edges: CollaborationPath["edges"];
-  hops: number;
+/**
+ * The path row exactly as the Cypher projection returns it.
+ *
+ * Written out rather than inferred so that a change to the projection in
+ * `queries.ts` shows up here as a type error instead of as `undefined` in the
+ * rendered chain — which is what the previous `as unknown as` cast allowed to
+ * happen when the path model changed underneath it.
+ */
+type RawPathRow = {
+  nodes: Array<{ mbid: string; name: string | null }>;
+  edges: Array<{
+    fromMbid: string;
+    toMbid: string;
+    sharedCount: number | null;
+    viaMbid: string | null;
+    viaTitle: string | null;
+    viaYear: number | null;
+  }>;
+  degrees: number;
 };
 
-function toCollaborationPath(raw: RawPath): CollaborationPath {
+/**
+ * Maps one path row, filling in the two things the graph is allowed to leave
+ * null: an artist with no stored name, and a pair whose representative
+ * recording had no usable title.
+ */
+function toCollaborationPath(raw: RawPathRow): CollaborationPath {
   return {
-    nodes: raw.nodes.map((node) =>
-      node.kind === "Recording"
-        ? { kind: "Recording" as const, mbid: node.mbid, name: node.title ?? "Untitled", year: node.year }
-        : { kind: "Artist" as const, mbid: node.mbid, name: node.name ?? "Unknown artist" },
-    ),
-    edges: raw.edges,
-    hops: raw.hops,
-    degrees: Math.ceil(raw.hops / 2),
+    nodes: raw.nodes.map((node) => ({
+      mbid: node.mbid,
+      name: node.name ?? "Unknown artist",
+    })),
+    edges: raw.edges.map((edge) => ({
+      fromMbid: edge.fromMbid,
+      toMbid: edge.toMbid,
+      sharedCount: edge.sharedCount ?? 1,
+      viaMbid: edge.viaMbid,
+      viaTitle: edge.viaTitle,
+      viaYear: edge.viaYear,
+    })),
+    // One COLLABORATED_WITH relationship is one degree, so the path length the
+    // query returns *is* the answer. No halving.
+    degrees: raw.degrees,
+  };
+}
+
+/** Reads a path row off a record without widening it through `unknown`. */
+function readPathRow(row: RecordShape): RawPathRow {
+  return {
+    nodes: row.nodes as RawPathRow["nodes"],
+    edges: row.edges as RawPathRow["edges"],
+    degrees: row.degrees as number,
   };
 }
 
@@ -173,7 +214,7 @@ function toCollaborationPath(raw: RawPath): CollaborationPath {
 export async function findCollaborationPath(
   fromMbid: string,
   toMbid: string,
-  maxDepth: PathDepth = 8,
+  maxDepth: PathDepth = DEFAULT_PATH_DEPTH,
 ): Promise<CollaborationPath | null> {
   if (fromMbid === toMbid) {
     throw AppError.badRequest("Pick two different artists.");
@@ -181,11 +222,7 @@ export async function findCollaborationPath(
 
   if (shortestPathSupported !== false) {
     try {
-      const path = await readOne(
-        PATH_QUERIES[maxDepth],
-        { fromMbid, toMbid },
-        (row) => row as unknown as RawPath,
-      );
+      const path = await readOne(PATH_QUERIES[maxDepth], { fromMbid, toMbid }, readPathRow);
       shortestPathSupported = true;
       return path ? toCollaborationPath(path) : null;
     } catch (err) {
@@ -195,17 +232,33 @@ export async function findCollaborationPath(
     }
   }
 
-  // Fallback: try each even depth in turn and take the first hit. Ascending
-  // order means the first path found is still a shortest one.
-  for (let depth = 2; depth <= maxDepth; depth += 2) {
+  // Fallback: try each depth in turn and take the first hit. Ascending order
+  // means the first path found is still a shortest one.
+  //
+  // A fixed-length pattern match has no path deduplication, so its cost grows
+  // exponentially with depth where `shortestPath`'s does not — measured on the
+  // c0 instance, depth 1 and 2 answer in about a second and depth 3 exceeds the
+  // read budget outright. So a timeout here is not a failure of *this* search,
+  // it is the engine telling us it cannot probe this deep. Reporting "no path"
+  // would be a lie (we stopped looking), and surfacing a bare 504 would blame
+  // the query the user asked for, so it is reported as the capability limit it
+  // is.
+  for (let depth = 1; depth <= maxDepth; depth += 1) {
     const query = FIXED_DEPTH_PATH_QUERIES[depth];
     if (!query) continue;
-    const path = await readOne(
-      query,
-      { fromMbid, toMbid },
-      (row) => row as unknown as RawPath,
-    );
-    if (path) return toCollaborationPath(path);
+    try {
+      const path = await readOne(query, { fromMbid, toMbid }, readPathRow);
+      if (path) return toCollaborationPath(path);
+    } catch (err) {
+      const error = toAppError(err);
+      if (error.kind !== "timeout") throw error;
+      throw AppError.timeout(
+        err,
+        `This instance has no shortestPath, and searching ${depth} collaborations ` +
+          `deep without it exceeds the time limit. Any path between these two is ` +
+          `more than ${depth - 1} collaborations long.`,
+      );
+    }
   }
 
   return null;
@@ -247,14 +300,20 @@ export async function getNearMisses(
   );
 }
 
+/**
+ * `minGenreSpan` and `minCollaborators` are floors on the stored properties,
+ * not the performance pre-filter the old `minCredits` was. They exist so the
+ * ranking cannot be topped by someone with two tagged collaborators and a
+ * technically-wide span.
+ */
 export async function getSceneBridges(
   limit = 12,
-  minCredits = 25,
+  minGenreSpan = 5,
   minCollaborators = 8,
 ): Promise<SceneBridge[]> {
   return readQuery(
     SCENE_BRIDGES,
-    { limit: asInt(limit), minCredits: asInt(minCredits), minCollaborators: asInt(minCollaborators) },
+    { limit: asInt(limit), minGenreSpan: asInt(minGenreSpan), minCollaborators: asInt(minCollaborators) },
     (row) => ({
       artist: row.artist as Artist,
       peerCount: row.peerCount as number,
@@ -264,10 +323,13 @@ export async function getSceneBridges(
   );
 }
 
-export async function getMostConnected(limit = 12, minCredits = 25): Promise<ConnectedArtist[]> {
+export async function getMostConnected(
+  limit = 12,
+  minCollaborators = 5,
+): Promise<ConnectedArtist[]> {
   return readQuery(
     MOST_CONNECTED,
-    { limit: asInt(limit), minCredits: asInt(minCredits) },
+    { limit: asInt(limit), minCollaborators: asInt(minCollaborators) },
     (row) => ({
       artist: row.artist as Artist,
       collaboratorCount: row.collaboratorCount as number,
@@ -276,7 +338,28 @@ export async function getMostConnected(limit = 12, minCredits = 25): Promise<Con
 }
 
 export async function getGraphStats(): Promise<GraphStats | null> {
-  return readOne(GRAPH_STATS, {}, (row) => row as unknown as GraphStats);
+  return readOne(GRAPH_STATS, {}, (row) => ({
+    artists: row.artists as number,
+    recordings: row.recordings as number,
+    genres: row.genres as number,
+    credits: row.credits as number,
+  }));
+}
+
+/**
+ * Confirms the derived layer actually exists in the database.
+ *
+ * Used by `npm run verify`. An instance loaded by an older seed script has
+ * every node and credit but no collaboration edges, which every query above
+ * reports as an empty result rather than an error.
+ */
+export async function getModelHealth(): Promise<ModelHealth | null> {
+  return readOne(MODEL_HEALTH, {}, (row) => ({
+    artists: row.artists as number,
+    linkedArtists: row.linkedArtists as number,
+    scenedArtists: row.scenedArtists as number,
+    collaborationEdges: row.collaborationEdges as number,
+  }));
 }
 
 export async function getFeaturedArtists(limit = 12): Promise<Artist[]> {
