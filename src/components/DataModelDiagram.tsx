@@ -99,10 +99,10 @@ export function DataModelDiagram() {
   return (
     <figure className="m-0">
       <svg
-        viewBox="0 0 880 420"
+        viewBox="0 0 880 470"
         className="h-auto w-full"
         role="img"
-        aria-label="Graph schema: an Artist node connects to a Recording node by three relationship types — PERFORMED_ON, PRODUCED and ENGINEERED — connects to a Genre node by TAGGED_AS, and connects to another Artist by MEMBER_OF."
+        aria-label="Graph schema: an Artist node connects to a Recording node by three relationship types — PERFORMED_ON, PRODUCED and ENGINEERED — connects to a Genre node by TAGGED_AS, and connects to another Artist by MEMBER_OF and by the derived COLLABORATED_WITH edge, which carries a shared-recording count and one representative recording."
       >
         <defs>
           <marker
@@ -171,6 +171,28 @@ export function DataModelDiagram() {
           </g>
         ))}
 
+        {/* COLLABORATED_WITH — derived by the loader, not present in the source data. */}
+        <path
+          d="M 120 310 C 120 400, 302 400, 302 310"
+          fill="none"
+          stroke={AMBER}
+          strokeWidth={1.5}
+          strokeOpacity={0.45}
+          strokeDasharray="5 4"
+          markerEnd="url(#arrow)"
+        />
+        <EdgeLabel x={211} y={425} text="COLLABORATED_WITH (derived)" />
+        <text
+          x={211}
+          y={441}
+          fill={FAINT}
+          fontSize={10.5}
+          fontFamily="ui-monospace, monospace"
+          textAnchor="middle"
+        >
+          {"{ sharedCount, viaMbid, viaTitle, viaYear }"}
+        </text>
+
         {/* Artist → Genre. */}
         <path
           d="M 322 285 C 430 300, 460 340, 556 340"
@@ -194,7 +216,9 @@ export function DataModelDiagram() {
             "name, searchName",
             "type, country, area",
             "beginYear, endYear",
-            "creditCount, isSeed",
+            "isSeed, creditCount",
+            "collaboratorCount,",
+            "genreSpan, sceneGenres",
           ]}
         />
         <NodeBox
@@ -216,11 +240,14 @@ export function DataModelDiagram() {
       </svg>
 
       <figcaption className="mt-4 text-sm leading-relaxed text-paper-muted">
-        One degree of separation between two artists is the two-hop pattern{" "}
+        A collaboration is defined by the two-hop pattern{" "}
         <code className="font-mono text-paper">
           (a:Artist)-[:PERFORMED_ON|PRODUCED|ENGINEERED]-&gt;(:Recording)&lt;-[…]-(b:Artist)
         </code>
-        . Everything else in the app is that pattern repeated, negated, or aggregated.
+        . The loader evaluates it once and stores the result as the dashed{" "}
+        <code className="font-mono text-paper">COLLABORATED_WITH</code> edge, so one degree
+        of separation is one relationship. Everything else in the app is that edge
+        repeated, negated, or aggregated.
       </figcaption>
     </figure>
   );

@@ -86,25 +86,49 @@ export type Neighbourhood = {
   links: NeighbourhoodLink[];
 };
 
-export type PathNode =
-  | { kind: "Artist"; mbid: string; name: string }
-  | { kind: "Recording"; mbid: string; name: string; year: number | null };
+/**
+ * A stop on a collaboration path.
+ *
+ * Always an artist. Paths traverse the materialised `COLLABORATED_WITH` edge,
+ * which joins two artists directly, so recordings no longer appear as nodes —
+ * the recording that justifies a step travels on the edge instead.
+ */
+export type PathNode = {
+  mbid: string;
+  name: string;
+};
 
+/**
+ * One collaboration step, carrying its own evidence.
+ *
+ * `sharedCount` is how many recordings the two people both appear on, and
+ * `via*` is the representative one (the earliest, chosen at seed time) so the
+ * step can narrate itself without a second lookup. The `via` fields are
+ * nullable because a pair can be derived from a recording that carries no
+ * usable title or year.
+ */
 export type PathEdge = {
-  kind: CreditKind;
-  role: string;
-  detail: string | null;
-  billing: string | null;
   fromMbid: string;
   toMbid: string;
+  /** Recordings the two artists both appear on. Always at least 1. */
+  sharedCount: number;
+  viaMbid: string | null;
+  viaTitle: string | null;
+  viaYear: number | null;
 };
 
 export type CollaborationPath = {
   nodes: PathNode[];
   edges: PathEdge[];
-  /** Relationships traversed. Two per collaboration, so 4 hops = 2 degrees. */
-  hops: number;
-  /** Degrees of separation — `hops / 2`, which is the number people mean. */
+  /**
+   * Degrees of separation.
+   *
+   * One `COLLABORATED_WITH` relationship is one degree, so this is exactly the
+   * number of edges in the path and exactly the number people mean when they
+   * say "two degrees". There is no longer a separate hop count to reconcile:
+   * under the old Artist -> Recording <- Artist model a degree was two
+   * relationships, which is the arithmetic this replaces.
+   */
   degrees: number;
 };
 
@@ -137,4 +161,12 @@ export type GraphStats = {
   recordings: number;
   genres: number;
   credits: number;
+};
+
+/** Health of the layer the seed script derives. See `MODEL_HEALTH`. */
+export type ModelHealth = {
+  artists: number;
+  linkedArtists: number;
+  scenedArtists: number;
+  collaborationEdges: number;
 };

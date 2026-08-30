@@ -87,8 +87,11 @@ export function asInt(value: number): Integer {
  * query took too long" state, with its explanation and a way forward. Failing
  * first, on our own terms, is worth more than the extra seconds.
  *
- * For scale: the slowest query in the app measures ~280ms on the full dataset,
- * so this is a backstop against pathology, not a budget anything runs near.
+ * For scale: against the c0 instance the demo runs on, the page queries measure
+ * roughly 0.7–3.2s and the multi-hop path search ~3.5–4.2s, so this is a backstop
+ * against pathology rather than a budget the normal path runs near. (On a local
+ * Neo4j container the same queries are milliseconds — the gap is the managed
+ * free tier, not the Cypher.)
  */
 export const MAX_READ_TIMEOUT_MS = 9_000;
 
@@ -104,6 +107,13 @@ type ReadOptions = {
  * that varies at runtime arrives through `params`. That is what keeps user
  * input — artist names typed into a search box — from ever being parsed as
  * query text.
+ *
+ * **Why there is a client-side deadline as well as a server-side one.**
+ * `transactionConfig.timeout` asks the *server* to abandon a slow query. Neo4j
+ * honours it. CognoDB, measured against a c0 instance, does not: a query that
+ * requested a 9-second timeout was observed running for over an hour and then
+ * returning successfully. A timeout the server ignores protects nobody, so the
+ * client enforces its own and stops waiting on schedule.
  */
 export async function readQuery<T>(
   cypher: string,
@@ -113,18 +123,39 @@ export async function readQuery<T>(
 ): Promise<T[]> {
   const driver = getDriver();
   const { database } = readDbConfig();
+  const budget = Math.min(options.timeoutMs ?? MAX_READ_TIMEOUT_MS, MAX_READ_TIMEOUT_MS);
 
+  // A session per read, so the deadline below has something concrete to close.
+  const session = driver.session({
+    ...(database ? { database } : {}),
+    defaultAccessMode: neo4j.session.READ,
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { records } = await driver.executeQuery(cypher, params, {
-      routing: neo4j.routing.READ,
-      ...(database ? { database } : {}),
-      transactionConfig: {
-        timeout: Math.min(options.timeoutMs ?? MAX_READ_TIMEOUT_MS, MAX_READ_TIMEOUT_MS),
-      },
+    const work = session.executeRead((tx) =>
+      // The server-side timeout is still requested — it is the right mechanism
+      // where it is honoured, and it stops an abandoned query from running on
+      // forever after we have stopped waiting.
+      tx.run(cypher, params).then((result) => result.records),
+      { timeout: budget },
+    );
+
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(AppError.timeout()), budget + 1_000);
     });
+
+    const records = await Promise.race([work, deadline]);
     return records.map((record) => map(record.toObject()));
   } catch (err) {
     throw toAppError(err);
+  } finally {
+    if (timer) clearTimeout(timer);
+    // Not awaited on purpose. If the deadline fired, the query is still running
+    // server-side and closing the session would block for exactly as long as we
+    // just refused to wait. Releasing it in the background lets the caller
+    // return now; the pool reclaims the connection when the server is done.
+    void session.close().catch(() => undefined);
   }
 }
 
